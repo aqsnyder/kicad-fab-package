@@ -88,6 +88,13 @@ def library_path(project_dir, library_dir):
     return p
 
 
+def tracked(repo, rev, specs):
+    """The specs (repo-relative paths) that have files at commit rev (None: in the index)."""
+    if rev is None:
+        return [p for p in specs if git(repo, 'ls-files', '--', p)]
+    return [p for p in specs if git(repo, 'ls-tree', rev, '--', p)]
+
+
 def library_kind(repo, rev, path):
     """How the repo-relative library folder is stored at commit rev (None: in the index): 'submodule' (a gitlink),
     'folder' (files of this repository) or None (not there)."""
@@ -200,10 +207,13 @@ def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None
     paths = list(paths or [])
     if folder:
         path = library_path(project_dir, library_dir)
-        specs = ['%s/%s' % (path, p.replace('\\', '/').strip('/')) for p in paths] or [path]
-        if sha:
+        # a folder the library does not have (yet) adds nothing; git archive would fail on it
+        specs = tracked(repo, sha, ['%s/%s' % (path, p.replace('\\', '/').strip('/')) for p in paths] or [path])
+        where = sha[:9] if sha else 'working tree'
+        if not specs:
+            n = 0
+        elif sha:
             n = extract_tar(git(repo, 'archive', '--format=tar', sha, '--', *specs, binary=True), dest)
-            where = sha[:9]
         else:
             n = 0
             for rel in git(repo, 'ls-files', '--', *specs).splitlines():
@@ -212,7 +222,6 @@ def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None
                     os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
                     shutil.copyfile(_long(src), _long(dst))
                     n += 1
-            where = 'working tree'
         return f'library: {n} files of {library_dir} (folder of this repository, {where}) ' \
                f'({", ".join(paths) if paths else "whole tree"})'
     lib = os.path.join(repo, project_dir, *library_dir.split('/'))

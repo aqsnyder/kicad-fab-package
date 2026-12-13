@@ -317,6 +317,18 @@ class FolderLibraryTest(unittest.TestCase):
         with self.assertRaises(models3d.ModelLibraryError):
             models3d.library_models(self.repo, 'HEAD', False, staging, 'hw/board', '../../..')
 
+    def test_missing_subfolders_add_nothing(self):
+        # a new library may have no models folder yet: that is no error (the STEP check names parts without models)
+        st = models3d.library_models(self.repo, 'HEAD', False, os.path.join(self.tmp, 's3'), 'hw/board', '../lib',
+                                     ['models', '3d_models'])
+        self.assertTrue(st.startswith('3-D models: 2 files of ../lib'), st)
+        st = models3d.library_models(self.repo, 'HEAD', False, os.path.join(self.tmp, 's4'), 'hw/board', '../lib',
+                                     ['models'])
+        self.assertTrue(st.startswith('3-D models: 0 files of ../lib'), st)
+        info = kproject.build(os.path.join(self.tmp, 'copy4'), self.repo, rev='HEAD', project_dir='hw/board',
+                              library_dir='../lib', library_paths=['nothing'])
+        self.assertIn('library: 0 files of ../lib', info['library'])
+
 
 if __name__ == '__main__':
     unittest.main()

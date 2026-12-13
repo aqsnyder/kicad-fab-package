@@ -11,9 +11,9 @@ import subprocess
 import tarfile
 
 try:
-    from .kproject import ProjectError, library_kind, library_path, same_dir
+    from .kproject import ProjectError, library_kind, library_path, same_dir, tracked
 except ImportError:  # imported as a plain module from its folder
-    from kproject import ProjectError, library_kind, library_path, same_dir
+    from kproject import ProjectError, library_kind, library_path, same_dir, tracked
 
 
 class ModelLibraryError(Exception):
@@ -43,9 +43,15 @@ def library_models(top, rev, worktree, proj, project_dir, library_dir, model_pat
         raise ModelLibraryError(str(e))
     paths = list(model_paths or [])
     if kind == 'folder':
-        specs = ['%s/%s' % (sub, p.replace('\\', '/').strip('/')) for p in paths] or [sub]
+        try:   # a model folder the library does not have (yet) adds nothing; git archive would fail on it
+            specs = tracked(top, None if worktree else rev,
+                            ['%s/%s' % (sub, p.replace('\\', '/').strip('/')) for p in paths] or [sub])
+        except ProjectError as e:
+            raise ModelLibraryError(str(e))
         items = []
-        if worktree:
+        if not specs:
+            pass
+        elif worktree:
             for rel in _run(['git', '-C', top, 'ls-files', '--'] + specs).splitlines():
                 src = os.path.join(top, *rel.split('/'))
                 if os.path.isfile(src):

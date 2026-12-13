@@ -13,8 +13,8 @@ All notable changes to this project are documented here. The format follows
 - `library_dir` can name a folder of the same repository, not only a submodule, and may climb out of the project
   folder: `library_dir = "../lib"` serves boards in `hw/<board>/` with the library in `hw/lib/`, as
   kicad-project-template lays them out. Its files and 3-D models are taken at the board's commit (`kicad-project-copy
-  --worktree`: from the working tree). Before, such a library gave `no library 3-D models` and the STEP check failed
-  on every library part.
+  --worktree`: from the working tree); a `library_paths` or `library_model_paths` folder it does not have yet adds
+  nothing. Before, such a library gave `no library 3-D models` and the STEP check failed on every library part.
 
 ### Fixed
 
