@@ -13,10 +13,10 @@ usage: kicad-fab-export REV --out DIR [--repo DIR] [--project-dir DIR] [--name N
                                                    refreshes the manifest's file hashes)
 
 REV is any commit (a commit object on no branch works). The board, schematic and project come from a git-archive
-project copy (as kicad-project-copy makes) in a temp folder. With a library submodule configured (--library-dir,
-relative to the project folder), its files are added to the copy, and its 3-D models (--library-model-paths) at the
-board's library gitlink are staged next to it (the main checkout's library is used when a linked worktree's
-submodule is empty). Nothing in the repo is written. NAME defaults to the name template, '{project}_v{revision}'
+project copy (as kicad-project-copy makes) in a temp folder. With a library configured (--library-dir, relative to
+the project folder: a submodule, or a folder of this repository such as ../lib), its files are added to the copy, and
+its 3-D models (--library-model-paths) at the board's library gitlink (a folder: at REV) are staged next to it (the
+main checkout's library is used when a linked worktree's submodule is empty). Nothing in the repo is written. NAME defaults to the name template, '{project}_v{revision}'
 ({project} = the KiCad project name, {revision} = the board's REVISION property).
 
 What lands in DIR (bom/ belongs to the BOM tool, kicad-macrofab-bom, and is only read here):
@@ -734,7 +734,7 @@ def step_project(C):
     C.project_dir = info['project_dir']
     lib = info['library']
     if libdir and 'not available' in lib:
-        lib_sha = kproject.gitlink(C.repo, C.sha, kproject.under(C.project_dir, libdir))
+        lib_sha = kproject.gitlink(C.repo, C.sha, kproject.library_path(C.project_dir, libdir))
         common = kproject.git(C.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')
         main_co = os.path.dirname(os.path.abspath(common))
         if not kproject.same_dir(main_co, C.top):
@@ -754,11 +754,13 @@ def step_project(C):
         # is added in step_step only for a part that would otherwise have no model. Otherwise a footprint listing
         # both 'X.stp' and '${KIPRJMOD}/<library-dir>/<models>/X.stp' gets two coincident bodies, which the repo
         # checkout (no flat files in the project folder) never shows.
-        C.models_staging = os.path.join(C.work, 'models_staging')
+        # The staging folder mirrors the repository (models_staging/<project_dir>), so a library folder beside the
+        # project (library_dir ../lib) still lands inside it.
+        C.models_staging = os.path.join(C.work, 'models_staging', *[x for x in C.project_dir.split('/') if x])
         st = models3d.library_models(C.top, C.sha, False, C.models_staging, C.project_dir, libdir,
                                      s.library_model_paths)
-        shutil.copytree(os.path.join(C.models_staging, *libdir.split('/')), os.path.join(C.proj, *libdir.split('/')),
-                        dirs_exist_ok=True)
+        shutil.copytree(os.path.normpath(os.path.join(C.models_staging, *libdir.split('/'))),
+                        os.path.normpath(os.path.join(C.proj, *libdir.split('/'))), dirs_exist_ok=True)
         C.models_status = st + ' (library tree only)'
         C.models_ok = True
     except models3d.ModelLibraryError as e:
@@ -1475,6 +1477,53 @@ def resolve_model(fn, proj, env):
     return next((c for c in cands if os.path.isfile(c)), None)
 
 
+_STEP_ENTITY = re.compile(r"#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([^;]*)\)\s*;")
+
+
+def step_xy_extent(text):
+    """(x0, x1, y0, y1) of a STEP file: every CARTESIAN_POINT, plus the x/y extremes of each circular edge whose
+    circle lies in an x-y plane. A round or rounded outline has no vertex at its top, bottom or sides, so the points
+    alone fall short of the board's box."""
+    ent = {int(m.group(1)): (m.group(2), m.group(3)) for m in _STEP_ENTITY.finditer(text)}
+
+    def nums(i):
+        return [float(v) for v in re.search(r"\(([^()]*)\)\s*$", ent[i][1]).group(1).split(',')]
+
+    def refs(i):
+        return [int(v) for v in re.findall(r"#(\d+)", ent[i][1])]
+
+    pts = [nums(i) for i, (t, _) in ent.items() if t == 'CARTESIAN_POINT']
+    for i, (t, args) in ent.items():
+        if t != 'EDGE_CURVE':
+            continue
+        try:
+            v1, v2, cv = refs(i)[:3]
+            if ent[cv][0] != 'CIRCLE':
+                continue
+            ax = refs(cv)[0]
+            r = float(ent[cv][1].rsplit(',', 1)[1])
+            loc, zdir = refs(ax)[:2]
+            c, z = nums(loc), nums(zdir)
+            p1, p2 = nums(refs(v1)[0]), nums(refs(v2)[0])
+        except (KeyError, IndexError, ValueError, AttributeError):
+            continue
+        if abs(abs(z[2]) - 1) > 1e-6:
+            continue
+        a1 = math.atan2(p1[1] - c[1], p1[0] - c[0])
+        a2 = math.atan2(p2[1] - c[1], p2[0] - c[0])
+        # the edge runs counter-clockwise about the circle's axis from v1 to v2 (from v2 to v1 when its sense is .F.);
+        # seen from +z that is clockwise for an axis along -z
+        if (z[2] < 0) != (args.rstrip().endswith('.F.')):
+            a1, a2 = a2, a1
+        sweep = (a2 - a1) % (2 * math.pi)
+        full = math.hypot(p1[0] - p2[0], p1[1] - p2[1]) < 1e-9
+        for k in range(4):
+            q = k * math.pi / 2
+            if full or (q - a1) % (2 * math.pi) <= sweep + 1e-12:
+                pts.append([c[0] + r * math.cos(q), c[1] + r * math.sin(q), c[2]])
+    return (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
+
+
 def step_step(C):
     a = C.a
     out = C.put(os.path.join(C.out, 'docs', '%s.step' % C.prefix))
@@ -1551,10 +1600,7 @@ def step_step(C):
     # origin check on a board-only export
     bo = os.path.join(C.work, 'board_only.step')
     C.kcli('pcb', 'export', 'step', '--force', '--board-only', '--user-origin', origin, '-o', bo, C.board)
-    pts = [tuple(float(v) for v in m.group(1).split(','))
-           for m in re.finditer(r"CARTESIAN_POINT\('[^']*',\(([^)]*)\)\)", read_text(bo))]
-    bx0, bx1 = min(p[0] for p in pts), max(p[0] for p in pts)
-    by0, by1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    bx0, bx1, by0, by1 = step_xy_extent(read_text(bo))
     w_mm, h_mm = C.size_mil[0] * MIL, C.size_mil[1] * MIL
     ok = max(abs(bx0), abs(by0), abs(bx1 - w_mm), abs(by1 - h_mm)) < 0.01
     C.check('STEP: origin = XYRS corner (board spans 0..%.3f x 0..%.3f mm)' % (w_mm, h_mm), ok,

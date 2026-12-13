@@ -10,10 +10,12 @@ DEST            empty or new directory; the project lands in DEST/<project-dir>/
 --repo          the git repository (default: current directory)
 --project-dir   the project folder inside the repo, "." for the top level (default: auto-detected, the folder of the
                 only .kicad_pro that has a .kicad_pcb of the same name beside it, at REV)
---library       auto (default): add the library submodule (--library-dir) at the gitlink commit when the submodule
-                checkout has that commit, else carry on without it; yes: required; no: skip.
+--library       auto (default): add the library (--library-dir): a submodule at the gitlink commit when the submodule
+                checkout has that commit, else carry on without it; a folder of this repository at REV (or from the
+                working tree); yes: required; no: skip.
                 Exports and DRC do not need it; ERC and footprint-library checks do.
---library-dir   the library submodule folder, relative to the project folder (default: none)
+--library-dir   the library folder, relative to the project folder: a submodule, or a folder of this repository
+                such as ../lib beside hw/<board>/ (default: none)
 --library-paths the folders of the library to copy (default: the whole library)
 --require-dru   fail unless the copy has <project>.kicad_dru (default: the design-rules file is optional)
 --full          copy every tracked file of the project directory (default: only what KiCad reads for DRC, ERC,
@@ -26,6 +28,7 @@ import argparse
 import datetime
 import io
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -73,6 +76,37 @@ def norm_project_dir(project_dir):
 def under(project_dir, rel):
     """rel inside the project folder, repo-relative (project_dir '' = the top level)."""
     return '%s/%s' % (project_dir, rel) if project_dir else rel
+
+
+def library_path(project_dir, library_dir):
+    """The repo-relative library folder. library_dir is relative to the project folder and may climb out of it
+    (../lib for a library beside hw/<board>/), but not out of the repository."""
+    p = posixpath.normpath(under(project_dir, library_dir.replace('\\', '/').strip('/')))
+    if p in ('.', '..') or p.startswith('../') or p.startswith('/'):
+        raise ProjectError('library folder %s (relative to %s) is outside the repository'
+                           % (library_dir, project_dir or 'the top level'))
+    return p
+
+
+def tracked(repo, rev, specs):
+    """The specs (repo-relative paths) that have files at commit rev (None: in the index)."""
+    if rev is None:
+        return [p for p in specs if git(repo, 'ls-files', '--', p)]
+    return [p for p in specs if git(repo, 'ls-tree', rev, '--', p)]
+
+
+def library_kind(repo, rev, path):
+    """How the repo-relative library folder is stored at commit rev (None: in the index): 'submodule' (a gitlink),
+    'folder' (files of this repository) or None (not there)."""
+    if rev is None:
+        lines = git(repo, 'ls-files', '-s', '--', path).splitlines()
+        if any(x.startswith('160000 ') and x.split('\t', 1)[-1] == path for x in lines):
+            return 'submodule'
+        return 'folder' if lines else None
+    line = git(repo, 'ls-tree', rev, '--', path)
+    if line.startswith('160000 '):
+        return 'submodule'
+    return 'folder' if line.startswith('040000 ') else None
 
 
 def _pathspec(project_dir):
@@ -159,8 +193,10 @@ def gitlink(repo, rev, path):
     return m.group(1) if m else None
 
 
-def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None):
-    """Extract the library submodule <project_dir>/<library_dir> at commit sha into the copy; returns a status."""
+def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None, folder=False):
+    """Extract the library submodule <project_dir>/<library_dir> at commit sha into the copy; returns a status.
+    folder=True: the library is a folder of this repository (repo), taken at this repository's commit sha (None: from
+    the working tree) and placed at the same repo-relative path in the copy."""
     if mode == 'no':
         return 'library: skipped'
     if not library_dir:
@@ -169,6 +205,25 @@ def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None
                                '(--library-dir)')
         return 'library: none configured'
     paths = list(paths or [])
+    if folder:
+        path = library_path(project_dir, library_dir)
+        # a folder the library does not have (yet) adds nothing; git archive would fail on it
+        specs = tracked(repo, sha, ['%s/%s' % (path, p.replace('\\', '/').strip('/')) for p in paths] or [path])
+        where = sha[:9] if sha else 'working tree'
+        if not specs:
+            n = 0
+        elif sha:
+            n = extract_tar(git(repo, 'archive', '--format=tar', sha, '--', *specs, binary=True), dest)
+        else:
+            n = 0
+            for rel in git(repo, 'ls-files', '--', *specs).splitlines():
+                src, dst = os.path.join(repo, *rel.split('/')), os.path.join(dest, *rel.split('/'))
+                if os.path.isfile(src):
+                    os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
+                    shutil.copyfile(_long(src), _long(dst))
+                    n += 1
+        return f'library: {n} files of {library_dir} (folder of this repository, {where}) ' \
+               f'({", ".join(paths) if paths else "whole tree"})'
     lib = os.path.join(repo, project_dir, *library_dir.split('/'))
     # an uninitialised submodule is an empty directory, and `git -C` would then walk up to the superproject
     top = subprocess.run(['git', '-C', lib, 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
@@ -231,7 +286,7 @@ def build(dest, repo='.', rev=None, worktree=False, project_dir=None, library='a
     project_dir = norm_project_dir(detect_project_dir(repo, sha) if project_dir is None else project_dir)
     os.makedirs(dest, exist_ok=True)
     info = {'dest': dest, 'project_dir': project_dir}
-    lib_path = under(project_dir, library_dir) if library_dir else None
+    lib_path = library_path(project_dir, library_dir) if library_dir else None
     if worktree:
         names = git(repo, 'ls-files', '--', *_pathspec(project_dir)).splitlines()
         paths = project_paths(names, project_dir, full)
@@ -253,7 +308,10 @@ def build(dest, repo='.', rev=None, worktree=False, project_dir=None, library='a
         info['sha'] = sha
         lib_sha = gitlink(repo, sha, lib_path) if lib_path else None
     info['files'] = len(paths)
-    info['library'] = add_library(repo, project_dir, lib_sha, dest, library, library_dir, library_paths)
+    if lib_path and library != 'no' and library_kind(repo, sha, lib_path) == 'folder':
+        info['library'] = add_library(repo, project_dir, sha, dest, library, library_dir, library_paths, folder=True)
+    else:
+        info['library'] = add_library(repo, project_dir, lib_sha, dest, library, library_dir, library_paths)
     name, sheets = check_project(dest, project_dir, require_dru=require_dru)
     info['name'] = name
     info['sheets'] = sheets
@@ -313,8 +371,8 @@ def build_parser():
     g.add_argument('--worktree', action='store_true', help='copy the files from the working tree instead')
     ap.add_argument('--repo', default='.', metavar='DIR', help='the git repository (default: the current folder)')
     ap.add_argument('--library', choices=('auto', 'yes', 'no'), default='auto',
-                    help='add the library submodule: auto (if its checkout has the commit), yes (required) or no '
-                         '(default: auto)')
+                    help='add the library: auto (a submodule if its checkout has the commit; a folder of this '
+                         'repository always), yes (required) or no (default: auto)')
     ap.add_argument('--full', action='store_true', help='copy every tracked file of the project folder, not only '
                                                         'what KiCad reads')
     config.add_args(ap, CONFIG_KEYS)

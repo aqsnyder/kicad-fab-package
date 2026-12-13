@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kicad-fab-package"
-version = "0.1.0"
+version = "0.1.1"
 description = "Export a checked KiCad 10 fabrication and assembly package for MacroFab from a git commit: Gerbers, drills with filled vias split out, XYRS placement, BOM xlsx, PDFs, STEP, ODB++ and the upload zip."
 readme = "README.md"
 requires-python = ">=3.9"

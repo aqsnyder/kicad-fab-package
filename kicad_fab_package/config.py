@@ -15,7 +15,7 @@ Config file (optional, one of):
 Keys (see docs/configuration.md):
   project_dir          str   project folder inside the repo (default: auto-detected)
   name_template        str   default output NAME; {project} and {revision} (default '{project}_v{revision}')
-  library_dir          str   library submodule folder, relative to project_dir (default: none)
+  library_dir          str   library submodule or folder of this repo, relative to project_dir (default: none)
   library_paths        list  folders of the library copied into the project copy (default: the whole library)
   library_model_paths  list  folders of the library holding 3-D models (default: the whole library)
   generator_prefix     str   prefix of the tool name written into the outputs (default '')
@@ -229,8 +229,9 @@ FLAGS = collections.OrderedDict([
     ('name_template', ('--name-template', dict(metavar='TEMPLATE', help='NAME when --name is not given: {project} '
                                                                         '= KiCad project name, {revision} = its '
                                                                         "REVISION (default '{project}_v{revision}')"))),
-    ('library_dir', ('--library-dir', dict(metavar='DIR', help='library submodule folder relative to the project '
-                                                               'folder; its files are added to the project copy '
+    ('library_dir', ('--library-dir', dict(metavar='DIR', help='library folder relative to the project folder: '
+                                                               'a submodule, or a folder of this repository such as '
+                                                               '../lib; its files are added to the project copy '
                                                                '("" = none; default: none)'))),
     ('library_paths', ('--library-paths', dict(type=csv_list, metavar='P1,P2', help='folders of the library put '
                                                                                     'into the project copy (default: '

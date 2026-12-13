@@ -256,5 +256,79 @@ class LibraryTest(unittest.TestCase):
         self.assertIn('no parts checkout has commit', str(e.exception))
 
 
+@unittest.skipUnless(HAVE_GIT, 'git not installed')
+class FolderLibraryTest(unittest.TestCase):
+    """A library that is a folder of the same repository, beside the board folders (hw/lib next to hw/board/), as
+    kicad-project-template lays it out."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='kfp_flib_')
+        self.repo = new_repo(os.path.join(self.tmp, 'repo'))
+        files = [put(self.repo, 'hw/board/' + rel, text) for rel, text in PROJECT.items()]
+        files += [put(self.repo, 'hw/lib/' + rel) for rel in ('footprints/R.kicad_mod', 'symbols/R.kicad_sym',
+                                                               '3d_models/r.step', '3d_models/sub/c.wrl')]
+        git(self.repo, 'add', '--', *files)
+        git(self.repo, 'commit', '-qm', 'board and library folder')
+        self.sha = git(self.repo, 'rev-parse', 'HEAD')
+
+    def tearDown(self):
+        rmtree(self.tmp)
+
+    def test_library_path(self):
+        self.assertEqual(kproject.library_path('hw/board', '../lib'), 'hw/lib')
+        self.assertEqual(kproject.library_path('hw', 'parts'), 'hw/parts')
+        self.assertEqual(kproject.library_path('', 'lib/'), 'lib')
+        for project_dir, lib in (('hw', '../..'), ('', '../lib'), ('hw/board', '../..')):
+            with self.assertRaises(kproject.ProjectError):
+                kproject.library_path(project_dir, lib)
+
+    def test_library_kind(self):
+        self.assertEqual(kproject.library_kind(self.repo, 'HEAD', 'hw/lib'), 'folder')
+        self.assertEqual(kproject.library_kind(self.repo, None, 'hw/lib'), 'folder')
+        self.assertIsNone(kproject.library_kind(self.repo, 'HEAD', 'hw/none'))
+        self.assertIsNone(kproject.library_kind(self.repo, None, 'hw/none'))
+
+    def test_build_adds_the_folder(self):
+        dest = os.path.join(self.tmp, 'copy')
+        info = kproject.build(dest, self.repo, rev='HEAD', project_dir='hw/board', library_dir='../lib',
+                              library_paths=['footprints'])
+        self.assertEqual(info['library'], 'library: 1 files of ../lib (folder of this repository, %s) (footprints)'
+                         % self.sha[:9])
+        self.assertTrue(os.path.isfile(os.path.join(dest, 'hw', 'lib', 'footprints', 'R.kicad_mod')))
+        self.assertFalse(os.path.exists(os.path.join(dest, 'hw', 'lib', '3d_models')))
+        info = kproject.build(os.path.join(self.tmp, 'copy2'), self.repo, worktree=True, project_dir='hw/board',
+                              library_dir='../lib')
+        self.assertIn('4 files of ../lib (folder of this repository, working tree)', info['library'])
+        info = kproject.build(os.path.join(self.tmp, 'copy3'), self.repo, rev='HEAD', project_dir='hw/board',
+                              library='no', library_dir='../lib')
+        self.assertEqual(info['library'], 'library: skipped')
+
+    def test_library_models_from_the_folder(self):
+        staging = os.path.join(self.tmp, 'staging', 'hw', 'board')
+        st = models3d.library_models(self.repo, 'HEAD', False, staging, 'hw/board', '../lib', ['3d_models'])
+        self.assertEqual(st, '3-D models: 2 files of ../lib (folder of this repository, %s)' % self.sha[:9])
+        root = os.path.join(self.tmp, 'staging')
+        for rel in ('hw/lib/3d_models/r.step', 'hw/lib/3d_models/sub/c.wrl', 'hw/board/r.step', 'hw/board/c.wrl'):
+            self.assertTrue(os.path.isfile(os.path.join(root, *rel.split('/'))), rel)
+        self.assertFalse(os.path.exists(os.path.join(root, 'hw', 'lib', 'footprints')))
+        st = models3d.library_models(self.repo, None, True, os.path.join(self.tmp, 's2', 'hw', 'board'), 'hw/board',
+                                     '../lib')
+        self.assertEqual(st, '3-D models: 4 files of ../lib (folder of this repository, working tree)')
+        with self.assertRaises(models3d.ModelLibraryError):
+            models3d.library_models(self.repo, 'HEAD', False, staging, 'hw/board', '../../..')
+
+    def test_missing_subfolders_add_nothing(self):
+        # a new library may have no models folder yet: that is no error (the STEP check names parts without models)
+        st = models3d.library_models(self.repo, 'HEAD', False, os.path.join(self.tmp, 's3'), 'hw/board', '../lib',
+                                     ['models', '3d_models'])
+        self.assertTrue(st.startswith('3-D models: 2 files of ../lib'), st)
+        st = models3d.library_models(self.repo, 'HEAD', False, os.path.join(self.tmp, 's4'), 'hw/board', '../lib',
+                                     ['models'])
+        self.assertTrue(st.startswith('3-D models: 0 files of ../lib'), st)
+        info = kproject.build(os.path.join(self.tmp, 'copy4'), self.repo, rev='HEAD', project_dir='hw/board',
+                              library_dir='../lib', library_paths=['nothing'])
+        self.assertIn('library: 0 files of ../lib', info['library'])
+
+
 if __name__ == '__main__':
     unittest.main()

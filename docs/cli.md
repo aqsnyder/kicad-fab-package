@@ -11,7 +11,7 @@ kicad_fab_package.<module>`, and `python -m kicad_fab_package COMMAND ARGS...` r
 | `kicad-bomdiff` | `bomdiff` | [bom.md](bom.md#kicad-bomdiff) |
 | `kicad-project-copy` | `kproject` | [getting-started.md](getting-started.md#inspecting-a-copy-of-the-project) |
 
-The tables below are generated from the commands' argparse parsers (version 0.1.0); `--help` prints the same flags
+The tables below are generated from the commands' argparse parsers (version 0.1.1); `--help` prints the same flags
 with a longer description. In the tables, *Environment* is the variable that sets the value when the flag is not
 given, and *Config key* the [config file](configuration.md) key; precedence is **flag > environment > config file >
 default**. A boolean key has a `--x` flag that sets it and a `--no-x` flag that clears it, whatever the config file
@@ -99,7 +99,7 @@ usage: kicad-fab-export [-h] --out DIR [--repo DIR] [--no-zip] [--zip-only]
 | `--config FILE` | see [Configuration](configuration.md#the-config-file) | `KICAD_FAB_CONFIG` |  | config file (default: $KICAD_FAB_CONFIG, else kicad-fab.toml or kicad-fab.json at the repo top level) |
 | `--project-dir DIR` | auto-detected |  | `project_dir` | project folder inside the repo, "." for the top level (default: auto-detected, the folder of the only .kicad_pro with a .kicad_pcb of the same name) |
 | `--name-template TEMPLATE` | `{project}_v{revision}` |  | `name_template` | NAME when --name is not given: {project} = KiCad project name, {revision} = its REVISION (default '{project}_v{revision}') |
-| `--library-dir DIR` | none |  | `library_dir` | library submodule folder relative to the project folder; its files are added to the project copy ("" = none; default: none) |
+| `--library-dir DIR` | none |  | `library_dir` | library folder relative to the project folder: a submodule, or a folder of this repository such as ../lib; its files are added to the project copy ("" = none; default: none) |
 | `--library-paths P1,P2` | `[]` |  | `library_paths` | folders of the library put into the project copy (default: the whole library) |
 | `--library-model-paths P1,P2` | `[]` |  | `library_model_paths` | folders of the library holding 3-D models (default: the whole library) |
 | `--generator-prefix PREFIX` | `""` |  | `generator_prefix` | prefix of the tool name written into the outputs (default '') |
@@ -202,11 +202,11 @@ usage: kicad-project-copy [-h] (--rev REV | --worktree) [--repo DIR]
 | `--rev REV` | none |  |  | take the files from this commit with git archive |
 | `--worktree` | off |  |  | copy the files from the working tree instead |
 | `--repo DIR` | `.` |  |  | the git repository (default: the current folder) |
-| `--library {auto,yes,no}` | `auto` |  |  | add the library submodule: auto (if its checkout has the commit), yes (required) or no (default: auto) |
+| `--library {auto,yes,no}` | `auto` |  |  | add the library: auto (a submodule if its checkout has the commit; a folder of this repository always), yes (required) or no (default: auto) |
 | `--full` | off |  |  | copy every tracked file of the project folder, not only what KiCad reads |
 | `--config FILE` | see [Configuration](configuration.md#the-config-file) | `KICAD_FAB_CONFIG` |  | config file (default: $KICAD_FAB_CONFIG, else kicad-fab.toml or kicad-fab.json at the repo top level) |
 | `--project-dir DIR` | auto-detected |  | `project_dir` | project folder inside the repo, "." for the top level (default: auto-detected, the folder of the only .kicad_pro with a .kicad_pcb of the same name) |
-| `--library-dir DIR` | none |  | `library_dir` | library submodule folder relative to the project folder; its files are added to the project copy ("" = none; default: none) |
+| `--library-dir DIR` | none |  | `library_dir` | library folder relative to the project folder: a submodule, or a folder of this repository such as ../lib; its files are added to the project copy ("" = none; default: none) |
 | `--library-paths P1,P2` | `[]` |  | `library_paths` | folders of the library put into the project copy (default: the whole library) |
 | `--require-dru`, `--no-require-dru` | `false` |  | `require_dru` | require &lt;project&gt;.kicad_dru in the project copy; `--no-require-dru`: do not require &lt;project&gt;.kicad_dru, whatever the config file says |
 
@@ -214,7 +214,7 @@ usage: kicad-project-copy [-h] (--rev REV | --worktree) [--repo DIR]
 
 ```text
 $ python -m kicad_fab_package
-kicad-fab-package 0.1.0
+kicad-fab-package 0.1.1
 
 usage: python -m kicad_fab_package COMMAND [ARGS...]
 

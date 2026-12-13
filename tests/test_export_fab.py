@@ -641,5 +641,49 @@ class ExpectKeysTest(unittest.TestCase):
         self.assertIn('filled', ef.EXPECT_KEYS)
 
 
+class StepExtentTest(unittest.TestCase):
+    """The board-only STEP origin check: a round outline has no vertex at its top, so the box must come from the
+    circle, not from the points alone."""
+
+    @staticmethod
+    def step(edges):
+        """A minimal STEP DATA section: circle centre (33,33), radius 33, axis +z or -z, vertices at the given points;
+        edges = [(v1 point, v2 point, sense, axis z)]."""
+        lines, n = [], [100]
+
+        def add(text):
+            n[0] += 1
+            lines.append('#%d = %s;' % (n[0], text))
+            return n[0]
+        for p1, p2, sense, z in edges:
+            c = add("CARTESIAN_POINT('',(33.,33.,0.))")
+            d = add("DIRECTION('',(0.,0.,%s))" % z)
+            x = add("DIRECTION('',(1.,0.,0.))")
+            ax = add("AXIS2_PLACEMENT_3D('',#%d,#%d,#%d)" % (c, d, x))
+            circ = add("CIRCLE('',#%d,33.)" % ax)
+            v = []
+            for p in (p1, p2):
+                pt = add("CARTESIAN_POINT('',(%r,%r,0.))" % p)
+                v.append(add("VERTEX_POINT('',#%d)" % pt))
+            add("EDGE_CURVE('',#%d,#%d,#%d,%s)" % (v[0], v[1], circ, sense))
+        return 'ISO-10303-21;\nDATA;\n' + '\n'.join(lines) + '\nENDSEC;\n'
+
+    def test_full_circle(self):
+        ext = ef.step_xy_extent(self.step([((66., 33.), (66., 33.), '.T.', '1.')]))
+        self.assertEqual([round(v, 6) for v in ext], [0, 66, 0, 66])
+
+    def test_arc_direction_and_sense(self):
+        top = ((66., 33.), (0., 33.))      # counter-clockwise from the right to the left goes over the top
+        self.assertEqual([round(v, 6) for v in ef.step_xy_extent(self.step([top + ('.T.', '1.')]))], [0, 66, 33, 66])
+        # the same vertices with the edge reversed, or the axis along -z, cover the bottom half instead
+        self.assertEqual([round(v, 6) for v in ef.step_xy_extent(self.step([top + ('.F.', '1.')]))], [0, 66, 0, 33])
+        self.assertEqual([round(v, 6) for v in ef.step_xy_extent(self.step([top + ('.T.', '-1.')]))], [0, 66, 0, 33])
+        self.assertEqual([round(v, 6) for v in ef.step_xy_extent(self.step([top + ('.F.', '-1.')]))], [0, 66, 33, 66])
+
+    def test_points_only_without_circles(self):
+        text = "DATA;\n#1 = CARTESIAN_POINT('',(1.,2.,0.));\n#2 = CARTESIAN_POINT('',\n  (5.,-3.,1.6));\nENDSEC;"
+        self.assertEqual(ef.step_xy_extent(text), (1.0, 5.0, -3.0, 2.0))
+
+
 if __name__ == '__main__':
     unittest.main()

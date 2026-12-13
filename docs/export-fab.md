@@ -10,8 +10,8 @@ zip. Every flag is in the [CLI reference](cli.md#kicad-fab-export).
 
 ## How a run goes
 
-1. **Project copy.** `git archive REV` of the project folder (and, with `library_dir`, of the library submodule at
-   the commit the board points it at) is unpacked into a temporary work folder. No design file is read from the
+1. **Project copy.** `git archive REV` of the project folder (and, with `library_dir`, of the library: a submodule at
+   the commit the board points it at, or a folder of the repository at `REV`) is unpacked into a temporary work folder. No design file is read from the
    working tree (only the optional [config file](configuration.md#the-config-file) is), and nothing in the repository
    is written. `REV` can be any commit, including one on no branch (that is a warning, see
    [checks](#checks)).
@@ -146,7 +146,8 @@ A board without filled vias passes the filled-via checks and gets an empty `NAME
 - **STEP**: `--subst-models --min-distance 0.01mm --user-origin <XYRS corner>`, DNP parts left out. Models resolve as
   in the repository checkout: `${KIPRJMOD}/<library_dir>/...` from the staged library and KiCad's own model library
   (`KICAD10_3DMODEL_DIR`). A footprint that names a bare file gets a flat copy only when it has no other model, so no
-  part ends up with two coincident bodies. The origin is verified on a second, board-only STEP.
+  part ends up with two coincident bodies. The origin is verified on a second, board-only STEP (its box includes the extremes of circular edges, so a
+  round board measures its full size).
 - **ODB++**: zip, mm, reference only.
 - **iBOM**: run with KiCad's Python from the unpacked InteractiveHtmlBom package given by `--ibom-pkg`, with tracks,
   nets, the `MPN` field and pin 1 highlighted on every part; without `--ibom-pkg` it is skipped with a warning.
