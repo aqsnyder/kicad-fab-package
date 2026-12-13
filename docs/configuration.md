@@ -136,11 +136,15 @@ name_template = "acme_v{revision}"      # acme_v1.2
 
 ### `library_dir`
 
-*str; default: none.* A library git submodule, relative to the project folder. Its files are added to the project
-copy at the commit the board's revision points the submodule at (so the copy matches the commit even when your
-submodule checkout has moved on), and its 3-D models are staged for the STEP export. Footprints usually reference such
-models as `${KIPRJMOD}/<library_dir>/...`. When a linked git worktree has an empty submodule, the main checkout's
-submodule is used. `--library-dir ""` clears a configured value.
+*str; default: none.* The part library, relative to the project folder: a git submodule, or a folder of the same
+repository. A submodule's files are added to the project copy at the commit the board's revision points the submodule
+at (so the copy matches the commit even when your submodule checkout has moved on); a folder's files are taken at the
+same commit as the board. Either way its 3-D models are staged for the STEP export. Footprints usually reference such
+models as `${KIPRJMOD}/<library_dir>/...`. A folder may sit beside the project folder: with boards in `hw/<board>/`
+and the library in `hw/lib/` (the [kicad-project-template](https://github.com/aqsnyder/kicad-project-template)
+layout), `library_dir = "../lib"` serves every board. It may not climb out of the repository. When a linked git
+worktree has an empty submodule, the main checkout's submodule is used. `--library-dir ""` clears a configured
+value.
 
 ```toml
 library_dir = "parts_library"

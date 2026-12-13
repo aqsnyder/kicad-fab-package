@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
+### Added
+
+- `library_dir` can name a folder of the same repository, not only a submodule, and may climb out of the project
+  folder: `library_dir = "../lib"` serves boards in `hw/<board>/` with the library in `hw/lib/`, as
+  kicad-project-template lays them out. Its files and 3-D models are taken at the board's commit (`kicad-project-copy
+  --worktree`: from the working tree). Before, such a library gave `no library 3-D models` and the STEP check failed
+  on every library part.
+
+### Fixed
+
+- `STEP: origin = XYRS corner` failed on round and rounded boards: the board-only STEP box came from its points
+  alone, and a circular outline has no vertex at its top or sides. Circular edges in an x-y plane now add their
+  extremes.
+
 ## [0.1.0] - 2026-10-25
 
 Initial public release.
@@ -54,5 +70,6 @@ Initial public release.
 - Unit tests that need no KiCad, an integration test that runs the whole flow when KiCad 10 is installed, and a
   GitHub Actions workflow (Ubuntu and Windows, Python 3.9 and 3.12).
 
-[Unreleased]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aqsnyder/kicad-fab-package/releases/tag/v0.1.0
