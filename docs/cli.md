@@ -78,7 +78,8 @@ usage: kicad-fab-export [-h] --out DIR [--repo DIR] [--no-zip] [--zip-only]
                         [--ibom-pkg DIR] [--non-part-refs REGEX]
                         [--non-part-libs L1,L2] [--xyrs-non-part-refs REGEX]
                         [--xyrs-non-part-libs L1,L2] [--require-filled-vias]
-                        [--no-require-filled-vias]
+                        [--no-require-filled-vias] [--fab F1,F2]
+                        [--fab-rules FILE]
                         [REV]
 ```
 
@@ -87,7 +88,7 @@ usage: kicad-fab-export [-h] --out DIR [--repo DIR] [--no-zip] [--zip-only]
 | `REV` | none |  |  | the commit to export: any commit-ish (HEAD, a branch, a tag, a hash); required except with --zip-only |
 | `--out DIR` | (required) |  |  | the package folder (created if needed); fab/, assembly/ and docs/ must be empty unless --force |
 | `--repo DIR` | `.` |  |  | the git repository (default: the current folder) |
-| `--no-zip` | off |  |  | do not write the upload zip |
+| `--no-zip` | off |  |  | do not write the upload zip (the MacroFab one; the `--fab` profiles' files are still written) |
 | `--zip-only` | off |  |  | only re-pack the upload zip from the files already in --out and refresh the manifest (no REV, no KiCad) |
 | `--name NAME` | none |  |  | output name prefix (default: the name template) |
 | `--work DIR` | none |  |  | work folder, kept (an empty or new folder); default: a temp folder removed on success |
@@ -113,6 +114,10 @@ usage: kicad-fab-export [-h] --out DIR [--repo DIR] [--no-zip] [--zip-only]
 | `--xyrs-non-part-refs REGEX` | same as `non_part_refs` |  | `xyrs_non_part_refs` | --non-part-refs for the XYRS only (default: --non-part-refs) |
 | `--xyrs-non-part-libs L1,L2` | same as `non_part_libs` |  | `xyrs_non_part_libs` | --non-part-libs for the XYRS only (default: --non-part-libs) |
 | `--require-filled-vias`, `--no-require-filled-vias` | `false` |  | `require_filled_vias` | fail the filled-via checks when the board has no filled-and-capped vias; `--no-require-filled-vias`: a board without filled-and-capped vias passes the filled-via checks, whatever the config file says |
+| `--fab F1,F2` | `["macrofab"]` |  | `fab` | the fab houses to package for: macrofab, pcbway, fumax, jlcpcb, or auto = the one the board's FAB text variable names (default macrofab); pcbway, fumax and jlcpcb each get their own folder in --out |
+| `--fab-rules FILE` | `fab-rules.toml` or `fab-rules.json` in the project folder, if any |  | `fab_rules` | the fab rules file, relative to the project folder and read from the commit: consigned parts, alternates, order settings, remarks (default: fab-rules.toml or fab-rules.json there, if any) |
+
+The fab profiles and the rules file are described in [Fab profiles](fabs.md).
 
 ## `kicad-macrofab-bom`
 

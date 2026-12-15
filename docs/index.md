@@ -1,11 +1,12 @@
 # kicad-fab-package documentation
 
 kicad-fab-package turns one git commit of a KiCad 10 project into the files an assembly house needs, checks them
-against each other and against the design, and packs the upload for [MacroFab](https://macrofab.com).
+against each other and against the design, and packs the upload for [MacroFab](https://macrofab.com), or the
+order files for PCBWay, Fumax or JLCPCB ([fab profiles](fabs.md)).
 
 | Command | What it does | Page |
 |---|---|---|
-| `kicad-fab-export` | Gerbers, drills (filled vias split out), XYRS, position file, assembly / schematic PDFs, STEP, ODB++, iBOM, the upload zip and a manifest | [export-fab.md](export-fab.md) |
+| `kicad-fab-export` | Gerbers, drills (filled vias split out), XYRS, position file, assembly / schematic PDFs, STEP, ODB++, iBOM, the upload zip, the files of the chosen fabs (`--fab`) and a manifest | [export-fab.md](export-fab.md), [fabs.md](fabs.md) |
 | `kicad-macrofab-bom` | MacroFab BOM xlsx, grouped and per-reference BOM csvs, a diff against a baseline BOM, a checks report | [bom.md](bom.md) |
 | `kicad-bom-check` | regenerate a commit's grouped BOM csv with a fixed recipe and compare it with a committed or local csv | [bom.md](bom.md#kicad-bom-check) |
 | `kicad-bomdiff` | per-reference diff of two BOM csvs | [bom.md](bom.md#kicad-bomdiff) |
@@ -16,15 +17,18 @@ against each other and against the design, and packs the upload for [MacroFab](h
 1. [Getting started](getting-started.md): install, the first run on a project in git, what lands where.
 2. [kicad-fab-export](export-fab.md): every output file, every check and what a FAIL means, the manifest format, the
    upload zip and its naming, and the deliberate behaviours.
-3. [MacroFab walkthrough](macrofab.md): from the upload zip to an order: layer mapping, the filled-via drill file,
+3. [Fab profiles](fabs.md): `--fab pcbway`, `fumax`, `jlcpcb` and `auto`: what each fab gets, the `fab-rules.toml`
+   rules file (consigned parts, substitution, alternates, order settings, remarks), the spec sheet, the checks and
+   the limits.
+4. [MacroFab walkthrough](macrofab.md): from the upload zip to an order: layer mapping, the filled-via drill file,
    specifications, the BOM upload, line grouping and Populate, alternates, consigned parts and the DFM email.
-4. [XYRS placement format](xyrs.md): units, origin, position, rotation, sides, types and body offsets, with a worked
+5. [XYRS placement format](xyrs.md): units, origin, position, rotation, sides, types and body offsets, with a worked
    example.
-5. [BOM tools](bom.md): the xlsx columns and row rules, the checks report, mixed-Populate groups, `kicad-bom-check`
+6. [BOM tools](bom.md): the xlsx columns and row rules, the checks report, mixed-Populate groups, `kicad-bom-check`
    and `kicad-bomdiff`.
-6. [CLI reference](cli.md): every command, argument, default, environment variable and exit code.
-7. [Configuration](configuration.md): the config file and every key.
-8. [Troubleshooting / FAQ](troubleshooting.md): real error messages and their fixes.
+7. [CLI reference](cli.md): every command, argument, default, environment variable and exit code.
+8. [Configuration](configuration.md): the config file and every key.
+9. [Troubleshooting / FAQ](troubleshooting.md): real error messages and their fixes.
 
 ## The examples in these pages
 
@@ -42,6 +46,9 @@ repositories:
 
 Outputs are trimmed where marked (`...`) and local paths are shortened to `~/boards/...` with forward slashes. Commit
 hashes and file sizes are the real ones from that run.
+
+The [fab profiles](fabs.md) page is the exception: its examples come from a public board repository, with
+KiCad 10.0.9 on Linux, as that page says.
 
 ## The short version
 

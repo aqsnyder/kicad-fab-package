@@ -256,6 +256,39 @@ an older zip in the folder no longer matches its contents.
 keep only outputs made from a commit that is on a branch or tag, because the commit hash is written into the XYRS
 header, the manifest, the xlsx properties and the zip dates.
 
+## Fab profiles (`--fab`)
+
+Messages of the [PCBWay, Fumax and JLCPCB profiles](fabs.md).
+
+A fab name that is not a profile is a setup error (exit code 2):
+
+```text
+ERROR: fab: unknown fab 'pcbwy'; known: macrofab, pcbway, fumax, jlcpcb, auto
+```
+
+`--fab auto` on a board whose `FAB` text variable names no profile fails the step `fab`: set the variable
+(*Board Setup > Text Variables*, or kicad-project-template's `hw/fab.py set`) or name the fab with `--fab`.
+
+A typo in the rules file fails the step `fab rules`, and the profiles are skipped rather than built without
+their rules:
+
+```text
+  FAIL fab rules              fab-rules.toml: [bom]: unknown key(s) suplied; known: supplied, no_substitution, approval_required, alternates, notes, generic, supplied_part, dnp_why
+```
+
+The rules file is read from the commit, so an edit that is not committed is not seen, and a `--fab-rules` file
+the commit does not have is `fab rules file ... is not in the project folder at commit ...`.
+
+`<fab>: every part number the fab rules name is on a fitted part` (a warning) lists the `[bom]` part numbers no
+fitted part has. They are compared with the symbols' `MPN` fields exactly: look for a different dash, a missing
+suffix, or a part that has left the design.
+
+`--zip-only` on a package exported without `macrofab`:
+
+```text
+ERROR: --zip-only re-packs the MacroFab upload zip, and this package was built for pcbway. The other fabs' files hold no BOM made by another tool: run kicad-fab-export REV again instead.
+```
+
 ## FAQ
 
 **Can I export the working tree, uncommitted?** No: the package always describes a commit. Commit to a scratch branch

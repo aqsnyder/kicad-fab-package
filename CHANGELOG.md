@@ -6,6 +6,47 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Fab profiles: `kicad-fab-export --fab` (config key `fab`) packages a commit for PCBWay, Fumax or JLCPCB as well as,
+  or instead of, MacroFab. Each profile gets its own folder in the package, built from the Gerbers, drills and
+  placement data the export has just written and checked (never a second plot), with every zip member compared byte
+  for byte with its package file:
+  - `pcbway`: a flat Gerber-and-drill zip under the `fab/` names (an empty filled-via drill file left out), a BOM
+    xlsx in the columns of PCBWay's sample, a centroid csv per side (mm from the bottom-left outline corner,
+    footprint origin, KiCad's rotation) and order notes;
+  - `fumax`: one package zip with a spec `README.md`, `SHA256SUMS.txt`, Gerbers, drills, the layer map, ODB++, a BOM
+    workbook (`BOM` with supply and substitution columns, `Do Not Place`, `Customer supplied`), a per-reference BOM
+    csv, a pick-and-place csv (pad-pattern centre where it is away from the footprint origin), the assembly drawing,
+    KiCad's position file and the STEP; and the flat Gerber-and-drill zip;
+  - `jlcpcb`: a Gerber zip under Protel extensions, a BOM csv (`Comment`, `Designator`, `Footprint`, `LCSC Part #`
+    from the symbols' `LCSC` field) and a CPL csv. Built from JLCPCB's documentation; no order has been placed with
+    it yet, and it applies no rotation corrections;
+  - `auto`: the profile the board's `FAB` text variable names, as kicad-project-template's `hw/fab.py set` writes it.
+
+  The default stays `macrofab`, so a repository that sets nothing gets the same package as before. Without
+  `macrofab` in the list the MacroFab upload zip is not written.
+- The fab rules file, `fab-rules.toml` or `fab-rules.json` in the project folder (`--fab-rules`, config key
+  `fab_rules`), read from the commit being exported: consigned parts, part numbers that must not be substituted or
+  need approval, approved alternates, per-line notes, generic house parts, Do Not Place reasons, order settings
+  that add to or replace rows of the PCB specification table, a request, fab and assembly notes, questions and
+  remarks for the order form, with per-fab overrides. Unknown sections and keys are errors.
+- A spec sheet per profile (Markdown): the files, the PCB specification from the board's stackup, tracks and drill
+  files, the filled-and-capped vias, assembly facts, consigned parts, substitution rules, the placement file's
+  conventions and the parts whose pad centre is away from their footprint origin.
+- Checks per profile: the BOM and the placement files hold every fitted part once; every zip is CRC-clean and
+  byte-identical to the package files; the rules name only part numbers that are on fitted parts (warning); every
+  fitted part's origin is inside the outline box (warning); a surface finish and mask and silkscreen colours are
+  stated (warning); for JLCPCB, every fitted part has an LCSC number (warning).
+- The manifest records `fab`, `fab_rules` and, per profile, `fabs`: its files, zips (members, size, sha256), notes
+  and counts. The summary has a `fab rules` step and a step per profile.
+- `docs/fabs.md`, with examples from a public board repository.
+
+### Changed
+
+- `kicad-fab-export --zip-only` stops with a message on a package that was exported without `macrofab` in `--fab`
+  (it has no MacroFab zip to re-pack).
+
 ## [0.1.1] - 2026-12-13
 
 ### Added

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Export a commit's fab + assembly package for MacroFab (Gerber + Excellon + XYRS upload) and its reference files.
+"""Export a commit's fab + assembly package for MacroFab (Gerber + Excellon + XYRS upload) and its reference files,
+and with --fab the order files of PCBWay, Fumax or JLCPCB built from that package.
 
 usage: kicad-fab-export REV --out DIR [--repo DIR] [--project-dir DIR] [--name NAME] [--name-template T]
                         [--ibom-pkg DIR] [--no-zip] [--kicad-cli PATH] [--kicad-python PATH]
@@ -8,7 +9,7 @@ usage: kicad-fab-export REV --out DIR [--repo DIR] [--project-dir DIR] [--name N
                         [--[no-]require-filled-vias] [--non-part-refs RE] [--non-part-libs L1,L2]
                         [--xyrs-non-part-refs RE] [--xyrs-non-part-libs L1,L2] [--config FILE]
                         [--work DIR] [--keep-work] [--expect KEY=N,...] [--step-with-dnp] [--force]
-                        [--accept-dnp-paste REFS]
+                        [--accept-dnp-paste REFS] [--fab F1,F2] [--fab-rules FILE]
        kicad-fab-export --zip-only --out DIR      (re-pack the upload zip, e.g. once bom/ holds the xlsx; also
                                                    refreshes the manifest's file hashes)
 
@@ -70,7 +71,13 @@ What lands in DIR (bom/ belongs to the BOM tool, kicad-macrofab-bom, and is only
                                    U.GTL/.G2L../.GBL/.GTS/.GBS/.GTO/.GBO/.GTP/.GBP/.BOR, the 3 Excellon files as
                                    U_PTH.XLN / U_PTH_FILLED.XLN / U_NPTH.XLN, U.XYRS, and bom/NAME_macrofab.xlsx as
                                    U_macrofab.xlsx if it exists (its designators must equal the XYRS's). No PDF, ODB++
-                                   or gbrjob. The names inside fab/, assembly/ and bom/ keep NAME.
+                                   or gbrjob. The names inside fab/, assembly/ and bom/ keep NAME. Written when
+                                   --fab holds macrofab (the default).
+  pcbway/ fumax/ jlcpcb/           with --fab pcbway,fumax,jlcpcb (or auto: the fab the board's FAB text variable
+                                   names): that fab's Gerber zip, BOM, placement file and spec sheet, built from the
+                                   files above and compared with them byte for byte; consigned parts, substitution
+                                   rules, alternates, order settings and remarks come from fab-rules.toml / .json in
+                                   the project folder at REV (--fab-rules). See docs/fabs.md and fabs.py.
 
 Checks (an error makes the exit code 1; a warning is only printed): X2 off; Gerbers identical to an explicit
 pinned-flag plot; outline Gerber extents = the pcbnew centre-line box; every drill hit inside the outline and on a
@@ -84,7 +91,9 @@ the part's pad box on its own side); every fitted SMT row has paste in its pad b
 --accept-dnp-paste REFS turns the paste error for those parts into a warning and a note (the fallback when the board
 cannot change: tell MacroFab "no paste at REFS"); schematic page count; every XYRS designator printed on its assembly
 page (PyMuPDF); STEP origin; 3-D models resolved; ODB++ components and filling layer; iBOM line count and refs; xlsx vs
-XYRS; the upload member names; --expect counts (fitted, rows, pop0, fitted_top, fitted_bottom, pth, filled, npth,
+XYRS; the upload member names; per --fab profile: its BOM and placement files hold every fitted part once, its zips
+are byte-identical to the package files, the rules name only part numbers on fitted parts (warning), finish and
+colours are stated (warning); --expect counts (fitted, rows, pop0, fitted_top, fitted_bottom, pth, filled, npth,
 pages). A warning, not an error: REV is on no branch or tag (a scratch commit; re-run on the final commit before the
 outputs are committed, because REV is written into the XYRS header, the manifest and the zip dates).
 Silk strokes thinner than 0.127 mm (MacroFab's 5 mil minimum) are counted per width (counts, not a check).
@@ -109,9 +118,9 @@ import xml.etree.ElementTree as ET
 
 # KiCad's python runs this file as a plain script (-I) for --pcbnew-dump, which needs the standard library only
 try:
-    from . import config, kproject, models3d
+    from . import config, fabs, kproject, models3d
 except ImportError:
-    config = kproject = models3d = None
+    config = fabs = kproject = models3d = None
 
 TOOL = 'export_fab.py'
 MIL = 0.0254
@@ -831,6 +840,7 @@ def step_schematic(C):
         props = {p.get('name') for p in c.findall('property')}
         C.comps[c.get('ref')] = {'value': (c.findtext('value') or '').strip(),
                                  'footprint': (c.findtext('footprint') or '').strip(), 'fields': fields,
+                                 'description': (c.findtext('description') or '').strip(),
                                  'dnp': 'dnp' in props, 'exclude_bom': 'exclude_from_bom' in props,
                                  'exclude_board': 'exclude_from_board' in props}
     bom = os.path.join(C.work, 'bom_perref.csv')
@@ -1809,7 +1819,8 @@ def refs_containing(repo, sha):
 
 CONFIG_KEYS = ('project_dir', 'name_template', 'library_dir', 'library_paths', 'library_model_paths',
                'generator_prefix', 'require_dru', 'kicad_cli', 'kicad_python', 'kicad_3dmodel_dir', 'ibom_pkg',
-               'non_part_refs', 'non_part_libs', 'xyrs_non_part_refs', 'xyrs_non_part_libs', 'require_filled_vias')
+               'non_part_refs', 'non_part_libs', 'xyrs_non_part_refs', 'xyrs_non_part_libs', 'require_filled_vias',
+               'fab', 'fab_rules')
 
 
 def build_parser():
@@ -1867,6 +1878,11 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             print('ERROR: %s is not a kicad-fab-export manifest: %s' % (config.show_path(mpath), e))
             return 2
+        if 'macrofab' not in manifest.get('fab', ['macrofab']):
+            print('ERROR: --zip-only re-packs the MacroFab upload zip, and this package was built for %s. The other '
+                  'fabs\' files hold no BOM made by another tool: run kicad-fab-export REV again instead.'
+                  % ', '.join(manifest['fab']))
+            return 2
         try:
             out, names = build_zip(C, manifest)
         except StepError as e:
@@ -1899,6 +1915,10 @@ def main(argv=None):
     try:
         C.s = cfg = config.resolve(a, a.repo)
         a.ibom_pkg = cfg.ibom_pkg
+        try:
+            C.fabs = fabs.parse_fabs(cfg.fab)
+        except fabs.RulesError as e:
+            raise SetupError('fab: %s' % e)
         C.generator = cfg.generator_prefix + TOOL
         C.non_part_refs = config.compile_refs(cfg.xyrs_non_part_refs)
         C.non_part_libs = tuple(cfg.xyrs_non_part_libs)
@@ -1914,13 +1934,14 @@ def main(argv=None):
         common = kproject.git(C.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')
         C.main_checkout = os.path.dirname(os.path.abspath(common))
         C.refs = refs_containing(C.repo, C.sha)
-        for sub in ('fab', 'assembly', 'docs'):
+        subs = ('fab', 'assembly', 'docs')
+        for sub in subs:
             d = os.path.join(C.out, sub)
             if os.path.isdir(d) and os.listdir(d) and not a.force:
                 raise SetupError('%s is not empty (use --force to overwrite same-named files)'
                                  % config.show_path(d))
             os.makedirs(d, exist_ok=True)
-        before = {os.path.join(C.out, s, f) for s in ('fab', 'assembly', 'docs') for f in os.listdir(os.path.join(C.out, s))}
+        before = {os.path.join(C.out, s, f) for s in subs for f in os.listdir(os.path.join(C.out, s))}
     except (kproject.ProjectError, config.ConfigError, SetupError) as e:
         print('ERROR:', e)
         return 2
@@ -1989,7 +2010,7 @@ def main(argv=None):
                 ('name', C.prefix), ('board', C.props.get('BOARD_NAME')), ('revision', C.revision),
                 ('release_date', C.props.get('RELEASE_DATE')), ('commit', C.sha), ('subject', C.subject),
                 ('commit_date', C.commit_date), ('refs_containing_commit', C.refs[:20]),
-                ('kicad', C.kicad_version), ('generator', C.generator),
+                ('kicad', C.kicad_version), ('generator', C.generator), ('fab', C.fabs),
                 ('upload_base', C.upload_base),
                 ('ibom', getattr(C, 'ibom_version', None)), ('library', getattr(C, 'library_status', None)),
                 ('xyrs_origin_kicad_mm', list(C.origin)), ('board_size_mil', [round(v, 2) for v in C.size_mil]),
@@ -2006,8 +2027,16 @@ def main(argv=None):
                 ('commands', C.commands)])
         except Exception:  # noqa: BLE001
             C.steps.append(('manifest', 'FAIL', traceback.format_exc(limit=3)))
-    if manifest is not None and not a.no_zip:
-        needed = ('gerbers', 'drill', 'placement (XYRS, pos)')
+    needed = ('gerbers', 'drill', 'placement (XYRS, pos)')
+    if 'auto' in C.fabs:     # the fab the board itself names (its FAB text variable)
+        try:
+            C.fabs = fabs.parse_fabs(C.fabs, getattr(C, 'props', {}).get('FAB', ''))
+        except fabs.RulesError as e:
+            C.steps.append(('fab', 'FAIL', str(e)))
+            C.fabs = [f for f in C.fabs if f != 'auto']
+        if manifest is not None:
+            manifest['fab'] = C.fabs
+    if manifest is not None and not a.no_zip and 'macrofab' in C.fabs:
         if all(status.get(n) == 'ok' for n in needed):
             try:
                 out, names = build_zip(C, manifest)
@@ -2018,6 +2047,38 @@ def main(argv=None):
                 C.steps.append(('upload zip', 'FAIL', str(e)))
         else:
             C.steps.append(('upload zip', 'SKIP', 'needs ' + ', '.join(needed)))
+    others = [f for f in C.fabs if f != 'macrofab']
+    if manifest is not None and others:
+        manifest['fabs'] = collections.OrderedDict()
+        rules = None
+        try:
+            rpath, manifest['fab_rules'] = fabs.find_rules(C.repo, C.sha, C.project_dir, C.work, cfg.fab_rules)
+            rules = fabs.load_rules(rpath)
+            C.steps.append(('fab rules', 'ok', '%s at %s' % (manifest['fab_rules'], C.sha[:9]) if rpath else
+                            'none (no %s in the project folder at %s)' % (' or '.join(fabs.RULES_NAMES), C.sha[:9])))
+        except (fabs.RulesError, Exception) as e:  # noqa: BLE001
+            C.steps.append(('fab rules', 'FAIL', C.short(str(e))))
+        for f in others:
+            name = '%s package' % fabs.PROFILES[f]
+            if rules is None or not all(status.get(n) == 'ok' for n in needed):
+                C.steps.append((name, 'SKIP', 'needs ' + ', '.join(needed + ('fab rules',))))
+                continue
+            d = os.path.join(C.out, f)
+            if os.path.isdir(d) and os.listdir(d) and not a.force:
+                C.steps.append((name, 'FAIL', '%s is not empty (use --force to overwrite same-named files)'
+                                % config.show_path(d)))
+                continue
+            print('--', name, flush=True)
+            try:
+                entry = manifest['fabs'][f] = fabs.build(C, manifest, f, rules)
+                C.notes += ['%s: %s' % (fabs.PROFILES[f], n) for n in entry['notes']]
+                C.steps.append((name, 'ok', '%s/: %s' % (f, ', '.join(
+                    [os.path.basename(z['path']) + ' (%d members)' % len(z['members']) for z in entry['zips']] +
+                    [x for x in entry['files'] if not x.endswith('.zip')]))))
+            except (StepError, fabs.RulesError) as e:
+                C.steps.append((name, 'FAIL', C.short(str(e))))
+            except Exception:  # noqa: BLE001
+                C.steps.append((name, 'FAIL', C.short(traceback.format_exc(limit=4))))
     if manifest is not None:
         mpath = C.put(os.path.join(C.out, 'docs', '%s_export_manifest.json' % C.prefix))
         manifest['checks'] = C.checks

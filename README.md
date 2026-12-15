@@ -4,7 +4,8 @@
 
 # kicad-fab-package
 
-**Turn one git commit of a KiCad 10 project into a checked, MacroFab-ready fabrication and assembly package.**
+**Turn one git commit of a KiCad 10 project into a checked fabrication and assembly package, shaped for MacroFab,
+PCBWay, Fumax or JLCPCB.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9 | 3.10 | 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
@@ -12,10 +13,11 @@
 
 `kicad-fab-export` writes the Gerbers, the drill files (filled-and-capped vias split into their own file), the
 MacroFab XYRS placement file, assembly and schematic PDFs, a STEP model, ODB++, the flat upload zip MacroFab expects
-and a manifest with the sha256 of every file. `kicad-macrofab-bom` writes MacroFab's per-designator BOM xlsx and a
-checks report. Both cross-check what they write (dozens of checks: schematic against board, drills against copper,
-XYRS against KiCad's own position file, solder paste on parts that are not placed, ...) and exit non-zero when one
-fails.
+and a manifest with the sha256 of every file. With `--fab pcbway`, `fumax` or `jlcpcb` it also writes that fab's own
+files: its Gerber zip, BOM, placement file and a spec sheet ([fab profiles](docs/fabs.md)). `kicad-macrofab-bom`
+writes MacroFab's per-designator BOM xlsx and a checks report. Both cross-check what they write (dozens of checks:
+schematic against board, drills against copper, XYRS against KiCad's own position file, solder paste on parts that
+are not placed, ...) and exit non-zero when one fails.
 
 ## Why
 
@@ -32,7 +34,9 @@ committed. This tool:
 - **checks the outputs against each other and against the board** instead of trusting them, and tells you what is
   wrong in words a reviewer can act on;
 - writes MacroFab's **upload zip and BOM xlsx in the exact shape MacroFab reads**, so the upload is one file and one
-  spreadsheet.
+  spreadsheet;
+- writes **each fab's package from those same checked files** (`--fab`), so changing fab does not mean exporting by
+  hand again.
 
 ## Features
 
@@ -47,6 +51,11 @@ committed. This tool:
 - **MacroFab BOM xlsx** (one designator per row, shared strings, byte-reproducible), grouped and per-reference BOM
   csvs, a per-designator diff against a baseline BOM, and a report of string-hygiene problems (odd MPN characters,
   manufacturer-name variants, value + package collisions, mixed-Populate groups).
+- **Fab profiles** ([docs/fabs.md](docs/fabs.md)): `--fab pcbway` (Gerber-and-drill zip, BOM xlsx, centroid file per
+  side, order notes), `--fab fumax` (one package zip with spec, checksums, BOM workbook and pick-and-place, plus a
+  flat Gerber-and-drill zip), `--fab jlcpcb` (Protel-named Gerber zip, BOM and CPL csv), or `--fab auto` for the fab
+  the board's `FAB` text variable names. A `fab-rules.toml` in the project carries what KiCad files cannot: consigned
+  parts, substitution rules, alternates, order settings and remarks.
 - **Solder paste on unplaced parts** caught twice: in the board and in the plotted paste Gerbers.
 - `kicad-bom-check` (regenerate and compare a committed BOM csv), `kicad-bomdiff` (per-reference BOM diff) and
   `kicad-project-copy` (a checked KiCad project copy of any commit).
@@ -69,6 +78,8 @@ flowchart LR
     OUT --> ZIP["NAME_macrofab_upload.zip"]
     XLSX --> ZIP
     CHK --> MAN["NAME_export_manifest.json: commands, checks, sha256"]
+    OUT --> FABS["--fab: OUT/pcbway, OUT/fumax, OUT/jlcpcb"]
+    RULES["fab-rules.toml (from REV)"] --> FABS
 ```
 
 Every design file comes from the commit: apart from the optional config file, nothing is read from the working tree,
@@ -156,6 +167,10 @@ kicad-fab-export v1.1 --out ../fab/v1.1 --expect fitted=56,rows=57,pop0=1,pth=24
 # re-pack the upload zip and refresh the manifest after editing bom/ or adding a README to the package
 kicad-fab-export --zip-only --out ../fab/v1.1
 
+# package for another fab, or for the one the board's FAB text variable names (no MacroFab zip then)
+kicad-fab-export v1.1 --out ../fab/v1.1 --fab pcbway,fumax
+kicad-fab-export v1.1 --out ../fab/v1.1 --fab auto
+
 # BOM with a per-designator diff against the previous release's BOM xlsx (committed, or a local file)
 kicad-macrofab-bom v1.1 --out ../fab/v1.1/bom --baseline HEAD:hw/release/pic_programmer_v1.0_macrofab.xlsx --baseline-label v1.0
 kicad-macrofab-bom v1.1 --out ../fab/v1.1/bom --baseline ../fab/v1.0/bom/pic_programmer_v1.0_macrofab.xlsx --baseline-label v1.0
@@ -176,6 +191,7 @@ kicad-bomdiff ../bomdiff/v1.0/v1.0.perref.csv ../bomdiff/v1.1/v1.1.perref.csv
 | [docs/index.md](docs/index.md) | overview and map of the docs |
 | [Getting started](docs/getting-started.md) | install, first run on a KiCad project in git, what lands where |
 | [kicad-fab-export](docs/export-fab.md) | every output file, every check and what a FAIL means, the manifest, the upload zip |
+| [Fab profiles](docs/fabs.md) | `--fab`: the PCBWay, Fumax and JLCPCB files, the `fab-rules.toml` rules file, the spec sheet, their checks and limits |
 | [MacroFab walkthrough](docs/macrofab.md) | uploading the package, layer mapping, filled vias, BOM upload, alternates, consigned parts, the DFM email |
 | [XYRS placement format](docs/xyrs.md) | units, origin, position, rotation, sides, types, with a worked example |
 | [BOM tools](docs/bom.md) | the BOM xlsx, the checks report, `kicad-bom-check` and `kicad-bomdiff` |
@@ -202,14 +218,18 @@ baseline_label = "v1.0"
 | `KICAD10_3DMODEL_DIR` | KiCad's 3-D model library |
 | `KICAD_FAB_CONFIG` | the config file |
 
-All 21 keys are in [docs/configuration.md](docs/configuration.md).
+All 23 keys are in [docs/configuration.md](docs/configuration.md).
 
 ## Limitations and known issues
 
 - **KiCad 10 only** (its board format and `kicad-cli` options). The project must be committed, and its folder must
   hold exactly one `.kicad_pro`.
-- **MacroFab-specific**: the XYRS format, the upload member names, the BOM layout and the DFM notes follow MacroFab's
-  rules. Other assembly houses need other formats.
+- **Four fabs**: MacroFab (the XYRS, the upload zip, the BOM xlsx and the DFM notes follow MacroFab's rules), and the
+  PCBWay, Fumax and JLCPCB [profiles](docs/fabs.md). The PCBWay and Fumax profiles follow packages those fabs built
+  from; the **JLCPCB profile follows JLCPCB's documentation only** and applies no rotation corrections. Another fab
+  gets the plain package (`fab/`, `assembly/`, `docs/`) and its layer map.
+- A fab profile writes no PDF of its spec sheet, plots no extra layers, does not panelise and does not measure
+  track gaps; see [the profiles' limits](docs/fabs.md#limits).
 - The bottom-side rotation rule (KiCad orientation + 180) matches MacroFab's own generator; check bottom-side pin 1
   in MacroFab's placement view (the manifest lists every part's pad-1 offset).
 - Through vias only (blind or buried vias fail a check), no slots or routed holes in the drill files (draw slots on
@@ -246,4 +266,5 @@ MIT; see [LICENSE](LICENSE).
   (**AGPL-3.0**), [tomli](https://github.com/hukkin/tomli) (MIT) and
   [InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom) (MIT).
 
-MacroFab is a trademark of its owner; this project is independent and not affiliated with or endorsed by MacroFab.
+MacroFab, PCBWay, Fumax and JLCPCB are names and trademarks of their owners; this project is independent and not
+affiliated with or endorsed by any of them.
