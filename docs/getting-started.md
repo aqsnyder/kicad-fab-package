@@ -28,7 +28,7 @@ Check the install:
 
 ```text
 $ python -m kicad_fab_package
-kicad-fab-package 0.1.1
+kicad-fab-package 0.2.0
 
 usage: python -m kicad_fab_package COMMAND [ARGS...]
 

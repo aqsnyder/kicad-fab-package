@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 
 - Fab profiles: `kicad-fab-export --fab` (config key `fab`) packages a commit for PCBWay, Fumax or JLCPCB as well as,
@@ -111,6 +113,7 @@ Initial public release.
 - Unit tests that need no KiCad, an integration test that runs the whole flow when KiCad 10 is installed, and a
   GitHub Actions workflow (Ubuntu and Windows, Python 3.9 and 3.12).
 
-[Unreleased]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aqsnyder/kicad-fab-package/releases/tag/v0.1.0
