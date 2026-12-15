@@ -6,7 +6,8 @@ kicad-fab-export --zip-only --out DIR
 ```
 
 Exports the fabrication and assembly package of commit `REV` into `DIR`, checks it, and packs the MacroFab upload
-zip. Every flag is in the [CLI reference](cli.md#kicad-fab-export).
+zip. With `--fab pcbway`, `fumax`, `jlcpcb` or `auto` it also (or instead) writes that fab's own files from the same
+package: see [Fab profiles](fabs.md). Every flag is in the [CLI reference](cli.md#kicad-fab-export).
 
 ## How a run goes
 
@@ -20,8 +21,8 @@ zip. Every flag is in the [CLI reference](cli.md#kicad-fab-export).
    `kicad-cli`.
 3. **Steps.** Gerbers, drill, placement (XYRS and position file), paste, schematic PDF, assembly PDF, STEP, ODB++,
    iBOM. A step whose inputs failed is skipped (`SKIP ... needs gerbers`), the others still run.
-4. **Checks** are collected throughout (see [Checks](#checks)); then the layer map, the upload zip and the manifest
-   are written, and a summary is printed.
+4. **Checks** are collected throughout (see [Checks](#checks)); then the layer map, the upload zip, the folders of
+   the other [fab profiles](fabs.md) named with `--fab`, and the manifest are written, and a summary is printed.
 
 The outputs are written even when a check fails, so you can look at what is wrong. On success the work folder is
 deleted (unless `--work DIR` or `--keep-work`); on failure it is kept and the last summary line names it.
@@ -49,7 +50,8 @@ deleted (unless `--work DIR` or `--keep-work`); on failure it is kept and the la
 | `docs/NAME_schematic.pdf` | the whole schematic hierarchy | KiCad's built-in default colour theme |
 | `docs/NAME.step` | board and 3-D models | DNP parts left out (`--step-with-dnp` keeps them); origin = the XYRS corner, so the board spans 0..W x 0..H mm |
 | `docs/NAME_export_manifest.json` | the record of the run | see [The manifest](#the-manifest) |
-| `NAME_macrofab_upload.zip` | the upload | see [The upload zip](#the-upload-zip) |
+| `NAME_macrofab_upload.zip` | the upload | see [The upload zip](#the-upload-zip); written when `fab` holds `macrofab` (the default) |
+| `pcbway/...`, `fumax/...`, `jlcpcb/...` | that fab's Gerber zip, BOM, placement file and spec sheet | only with `--fab pcbway`, `fumax`, `jlcpcb` or `auto`; see [Fab profiles](fabs.md) |
 | `bom/...` | written by [`kicad-macrofab-bom`](bom.md) | read here (the xlsx goes into the zip), never written |
 
 The layer map of the demo:
@@ -251,6 +253,22 @@ board filled in).
 `--expect` keys: `fitted` (Populate 1 rows), `rows` (all XYRS rows), `pop0`, `fitted_top`, `fitted_bottom`, `pth`
 (plated hits, filled vias excluded), `filled`, `npth`, `pages` (schematic PDF pages).
 
+### Fab profiles
+
+Each `--fab` profile other than `macrofab` adds checks named after it (`<fab>` is `pcbway`, `fumax` or `jlcpcb`;
+`ZIP` a zip that profile wrote). The profiles themselves are described in [Fab profiles](fabs.md).
+
+| Check | Level | A FAIL / WARN means |
+|---|---|---|
+| `<fab>: every part number the fab rules name is on a fitted part` | warn | a `[bom]` entry names a part number no fitted part has (a typo, or a part that left the design): its rule does nothing |
+| `<fab>: the BOM lines hold every fitted part once (N parts on M lines)` | error | the BOM this profile wrote does not hold exactly the fitted parts of the placement data |
+| `<fab>: every fitted part's footprint origin is inside the board outline box` | warn | a fitted part sits outside the outline box (an edge connector can; anything else is a misplaced footprint), so its placement coordinate is outside 0..W x 0..H |
+| `<fab>: surface finish and the mask and silkscreen colours are in the board stackup or the fab rules` | warn | the spec has no finish, mask colour or silkscreen colour: set them in the board stackup or in `[spec]` |
+| `<fab>: ZIP holds N members, CRC ok, each byte-identical to its package file` | error | the zip is corrupt, two members have the same name, or a member differs from the file it was built from |
+| `pcbway: the centroid files hold every fitted part once (N)` | error | the two centroid files together do not hold exactly the fitted parts |
+| `fumax: the pick-and-place file holds every fitted part once (N)` | error | the same, for the one pick-and-place file |
+| `jlcpcb: every fitted part has an LCSC part number (the symbol's LCSC field)` | warn | those parts have no LCSC number |
+
 ## The manifest
 
 `docs/NAME_export_manifest.json` records the run. Local paths are written as tags (`<repo>`, `<main-checkout>`,
@@ -263,6 +281,7 @@ diffed. Its keys, with values from the demo's v1.1 package (trimmed):
 | `board`, `revision`, `release_date` | the board's `BOARD_NAME`, `REVISION` and `RELEASE_DATE` properties | `null`, `"1.1"`, `null` |
 | `commit`, `subject`, `commit_date`, `refs_containing_commit` | the source commit | `"b483688d28da..."`, `["refs/heads/main", "refs/tags/v1.1"]` |
 | `kicad`, `generator`, `ibom`, `library` | tool versions and the library status | `"KiCad 10.0.7"`, `"export_fab.py"` |
+| `fab`, `fab_rules`, `fabs` | the fab profiles of the run (`auto` resolved); with a profile other than `macrofab`, the rules file's path in the repository and, per profile, its files, zips, notes and counts ([Fab profiles](fabs.md#checks)) | `["macrofab"]` |
 | `xyrs_origin_kicad_mm`, `board_size_mil`, `board_size_mm` | the XYRS frame | `[73.66, 139.7]`, `[6300.0, 3900.0]`, `[160.02, 99.06]` |
 | `aux_origin_mm_not_used`, `plot_params`, `forced_x1` | the board's aux origin (ignored), its plot settings, whether X2 forced the X1 plot | `[62.23, 153.67]`, `{...}`, `false` |
 | `layer_map` | the layer map rows | |
@@ -315,7 +334,9 @@ pic_programmer_v1_1_macrofab.xlsx            7750  2026-10-22 09:00:00
 
 `kicad-fab-export --zip-only --out DIR` rebuilds the zip from the files in `DIR` (no KiCad, no commit needed: the
 names come from the manifest) and refreshes the manifest's zip entry, checks and file hashes. Use it after
-`kicad-macrofab-bom` wrote or rewrote `bom/`, or after you added a README.
+`kicad-macrofab-bom` wrote or rewrote `bom/`, or after you added a README. It is for the MacroFab zip only: a
+package exported without `macrofab` in `--fab` has none, and the other fabs' files are rebuilt by running the
+export again.
 
 ## Deliberate behaviours
 

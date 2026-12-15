@@ -78,6 +78,7 @@ class KiCadIntegrationTest(unittest.TestCase):
             cls.bom_rc = make_macrofab_xlsx.main(['HEAD', '--out', cls.bom] + common)
         with redirect_stdout(io.StringIO()) as cls.fab_log:
             cls.fab_rc = export_fab.main(['HEAD', '--out', cls.out, '--kicad-python', KPY,
+                                          '--fab', 'macrofab,pcbway,fumax,jlcpcb',
                                           '--work', os.path.join(cls.tmp, 'work')] + common)
 
     @classmethod
@@ -130,6 +131,51 @@ class KiCadIntegrationTest(unittest.TestCase):
         self.assertIn('demo_v1.XYRS', names)
         self.assertIn('demo_v1_macrofab.xlsx', names)
         self.assertTrue(all(n.count('.') == 1 for n in names))
+
+    def test_other_fabs(self):
+        with open(os.path.join(self.out, 'docs', 'demo_v1_export_manifest.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        self.assertEqual(m['fab'], ['macrofab', 'pcbway', 'fumax', 'jlcpcb'])
+        self.assertEqual(sorted(m['fabs']), ['fumax', 'jlcpcb', 'pcbway'])
+        with open(os.path.join(self.out, 'fab', 'demo_v1_layer_map.csv'), encoding='utf-8') as f:
+            gerbers = [r['fab_file'] for r in csv.DictReader(f) if r['kicad_layer'] != 'drill']
+        filled = ['demo_v1_PTH_FILLED.drl'] if m['counts'].get('drill_filled') else []
+        with zipfile.ZipFile(os.path.join(self.out, 'pcbway', 'demo_v1_pcbway_gerbers.zip')) as z:
+            self.assertEqual(z.namelist(), gerbers + ['demo_v1_PTH.drl'] + filled + ['demo_v1_NPTH.drl'])
+            with open(os.path.join(self.out, 'fab', gerbers[0]), 'rb') as f:
+                self.assertEqual(z.read(gerbers[0]), f.read())
+        with zipfile.ZipFile(os.path.join(self.out, 'jlcpcb', 'demo_v1_jlcpcb_gerbers.zip')) as z:
+            names = z.namelist()
+            self.assertTrue({'demo_v1.GTL', 'demo_v1.GBL', 'demo_v1.GKO', 'demo_v1-PTH.drl'} <= set(names), names)
+        with zipfile.ZipFile(os.path.join(self.out, 'fumax', 'demo_v1_fumax_package.zip')) as z:
+            names = z.namelist()
+            self.assertEqual(names[:2], ['demo_v1/README.md', 'demo_v1/SHA256SUMS.txt'])
+            self.assertIn('demo_v1/fab/gerber/' + gerbers[0], names)
+            self.assertIn('demo_v1/fab/drill/demo_v1_PTH.drl', names)
+        fitted = m['counts']['fitted']
+        if fitted:
+            with open(os.path.join(self.out, 'fumax', 'demo_v1_pick_and_place.csv'), encoding='utf-8', newline='') as f:
+                pnp = list(csv.DictReader(f))
+            with open(os.path.join(self.out, 'jlcpcb', 'demo_v1_jlcpcb_cpl.csv'), encoding='utf-8', newline='') as f:
+                cpl = {r['Designator']: r for r in csv.DictReader(f)}
+            with open(os.path.join(self.out, 'assembly', 'demo_v1_pos.csv'), encoding='utf-8-sig', newline='') as f:
+                pos = {r['Ref']: r for r in csv.DictReader(f)}
+            self.assertEqual(len(pnp), fitted)
+            self.assertEqual(len(cpl), fitted)
+            w, h = m['board_size_mm']
+            for r in pnp:
+                self.assertTrue(-0.5 <= float(r['Mid X (mm)']) <= w + 0.5 and -0.5 <= float(r['Mid Y (mm)']) <= h + 0.5,
+                                r)
+            # the JLCPCB CPL is KiCad's own position file under JLCPCB's column names
+            for ref, r in cpl.items():
+                if ref in pos:
+                    self.assertAlmostEqual(float(r['Mid X']), float(pos[ref]['PosX']), places=3)
+                    self.assertAlmostEqual(float(r['Mid Y']), float(pos[ref]['PosY']), places=3)
+                    self.assertAlmostEqual(float(r['Rotation']) % 360, float(pos[ref]['Rot']) % 360, places=2)
+                    self.assertEqual(r['Layer'], pos[ref]['Side'])
+        failed = [c for c in m['checks'] if not c['ok'] and c['level'] == 'error' and
+                  c['name'].startswith(('pcbway:', 'fumax:', 'jlcpcb:'))]
+        self.assertEqual(failed, [])
 
     def test_bom_check_against_the_written_csv(self):
         with redirect_stdout(io.StringIO()) as log:

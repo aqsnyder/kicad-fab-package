@@ -78,6 +78,8 @@ KEYS = collections.OrderedDict([
     ('xyrs_non_part_libs', (None, 'list')),           # None: the same as non_part_libs
     ('require_filled_vias', (False, 'bool')),
     ('pos_note_keeps', (POS_NOTE_KEEPS, 'str')),
+    ('fab', (['macrofab'], 'list')),                  # fab profiles: macrofab, pcbway, fumax, jlcpcb
+    ('fab_rules', (None, 'str')),                     # None: fab-rules.toml / .json in the project folder, if any
 ])
 TEMPLATE_KEYS = ('name_template', 'revision_label')
 ENV_VARS = {
@@ -272,6 +274,15 @@ FLAGS = collections.OrderedDict([
                                                               '--non-part-libs)'))),
     ('require_filled_vias', ('--require-filled-vias', dict(help='fail the filled-via checks when the board has no '
                                                                 'filled-and-capped vias'))),
+    ('fab', ('--fab', dict(type=csv_list, metavar='F1,F2', help='the fab houses to package for: macrofab, pcbway, '
+                                                                'fumax, jlcpcb, or auto = the one the board\'s FAB '
+                                                                'text variable names (default macrofab); pcbway, '
+                                                                'fumax and jlcpcb each get their own folder in '
+                                                                '--out'))),
+    ('fab_rules', ('--fab-rules', dict(metavar='FILE', help='the fab rules file, relative to the project folder '
+                                                            'and read from the commit: consigned parts, alternates, '
+                                                            'order settings, remarks (default: fab-rules.toml or '
+                                                            'fab-rules.json there, if any)'))),
 ])
 # the --no-x flag of each bool key: it clears the key whatever the config file says
 NO_FLAG_HELP = {

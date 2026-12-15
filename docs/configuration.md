@@ -74,7 +74,7 @@ Mistakes are reported before anything runs, with exit code 2 (local paths shorte
 
 ```text
 $ kicad-bom-check HEAD --config ../bad.json
-ERROR: ~/boards/bad.json: unknown key(s) projct_dir; known: project_dir, name_template, library_dir, library_paths, library_model_paths, generator_prefix, require_dru, kicad_cli, kicad_python, kicad_3dmodel_dir, ibom_pkg, bom_csv, baseline_paths, baseline_label, revision_label, non_part_refs, non_part_libs, xyrs_non_part_refs, xyrs_non_part_libs, require_filled_vias, pos_note_keeps
+ERROR: ~/boards/bad.json: unknown key(s) projct_dir; known: project_dir, name_template, library_dir, library_paths, library_model_paths, generator_prefix, require_dru, kicad_cli, kicad_python, kicad_3dmodel_dir, ibom_pkg, bom_csv, baseline_paths, baseline_label, revision_label, non_part_refs, non_part_libs, xyrs_non_part_refs, xyrs_non_part_libs, require_filled_vias, pos_note_keeps, fab, fab_rules
 $ kicad-bom-check HEAD --config ../bad2.json
 ERROR: ~/boards/bad2.json: non_part_libs must be a list of strings
 $ kicad-bom-check HEAD --config ../bad3.toml
@@ -106,6 +106,8 @@ ERROR: ~/boards/bad3.toml: name_template '{board}_rev{revision}': only {project}
 | [`xyrs_non_part_libs`](#xyrs_non_part_libs) | list | same as `non_part_libs` | `--xyrs-non-part-libs` |  | kicad-fab-export |
 | [`require_filled_vias`](#require_filled_vias) | bool | `false` | `--require-filled-vias`, `--no-require-filled-vias` |  | kicad-fab-export |
 | [`pos_note_keeps`](#pos_note_keeps) | str | see below |  |  | kicad-fab-export |
+| [`fab`](#fab) | list | `["macrofab"]` | `--fab` |  | kicad-fab-export |
+| [`fab_rules`](#fab_rules) | str | `fab-rules.toml` / `.json` in the project folder, if any | `--fab-rules` |  | kicad-fab-export |
 
 On the command line, a list is a comma list (`--library-paths footprints,symbols`) and `""` gives an empty list or
 clears a string.
@@ -309,4 +311,29 @@ keeps. Set it to name your board's parts.
 
 ```toml
 pos_note_keeps = "the test points TP1-TP8, the programming header J5, and the fiducials"
+```
+
+### `fab`
+
+*list of str; default `["macrofab"]`.* The fab houses to package for: `macrofab`, `pcbway`, `fumax`, `jlcpcb`, or
+`auto` for the one the board's `FAB` text variable names (`PCBWay standard` gives `pcbway`). `macrofab` writes the
+upload zip at the top of the package; each of the others gets its own folder with that fab's Gerber zip, BOM,
+placement file and spec sheet. An unknown name is a setup error. See [Fab profiles](fabs.md).
+
+```toml
+fab = ["auto"]              # each board for the fab its FAB text variable names
+# fab = ["pcbway", "fumax"] # or a fixed list
+```
+
+### `fab_rules`
+
+*str; default: `fab-rules.toml`, else `fab-rules.json`, in the project folder, if there is one.* The
+[fab rules file](fabs.md#the-rules-file) of the `pcbway`, `fumax` and `jlcpcb` profiles: consigned parts,
+substitution rules, alternates, order settings and remarks. The path is relative to the project folder and the
+file is read **from the commit being exported**, not from the working tree, so it must be committed. A file named
+here that the commit does not have fails the run; with the default, a project without one is packaged from the
+board alone.
+
+```toml
+fab_rules = "release/fab-rules.toml"
 ```
