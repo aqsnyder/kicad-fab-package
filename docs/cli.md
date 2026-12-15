@@ -11,7 +11,7 @@ kicad_fab_package.<module>`, and `python -m kicad_fab_package COMMAND ARGS...` r
 | `kicad-bomdiff` | `bomdiff` | [bom.md](bom.md#kicad-bomdiff) |
 | `kicad-project-copy` | `kproject` | [getting-started.md](getting-started.md#inspecting-a-copy-of-the-project) |
 
-The tables below are generated from the commands' argparse parsers (version 0.1.1); `--help` prints the same flags
+The tables below are generated from the commands' argparse parsers (version 0.2.0); `--help` prints the same flags
 with a longer description. In the tables, *Environment* is the variable that sets the value when the flag is not
 given, and *Config key* the [config file](configuration.md) key; precedence is **flag > environment > config file >
 default**. A boolean key has a `--x` flag that sets it and a `--no-x` flag that clears it, whatever the config file
@@ -219,7 +219,7 @@ usage: kicad-project-copy [-h] (--rev REV | --worktree) [--repo DIR]
 
 ```text
 $ python -m kicad_fab_package
-kicad-fab-package 0.1.1
+kicad-fab-package 0.2.0
 
 usage: python -m kicad_fab_package COMMAND [ARGS...]
 

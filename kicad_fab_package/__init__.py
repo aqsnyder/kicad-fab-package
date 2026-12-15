@@ -13,7 +13,7 @@ Commands (console scripts; each also runs as `python -m kicad_fab_package.<modul
 Library modules: kproject (project copies), sexp (s-expression parser), config (settings and KiCad detection),
 models3d (3-D models of a library submodule), fabs (the PCBWay, Fumax and JLCPCB profiles and the fab rules file).
 """
-__version__ = '0.1.1'
+__version__ = '0.2.0'
 
 COMMANDS = (
     ('kicad-fab-export', 'export_fab'),
