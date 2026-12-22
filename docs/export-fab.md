@@ -178,7 +178,9 @@ board filled in).
 | Check | Level | A FAIL / WARN means |
 |---|---|---|
 | `drill: Excellon header has METRIC and FMAT,2` | error | an unexpected Excellon header (a kicad-cli change) |
-| `drill: no slots / routed holes (MacroFab wants slots on Edge.Cuts)` | error | an oval pad drill or a routed hole; draw the slot on Edge.Cuts instead |
+| `drill: no slots / routed holes (MacroFab wants slots on Edge.Cuts)` | error, only with `macrofab` among the fabs | an oval pad drill or a routed hole; draw the slot on Edge.Cuts instead |
+| `drill: every oval pad hole is a slot in the drill files (N)` | error, for the other fabs | an oval pad drill is missing from KiCad's drill files |
+| `drill: the slots of KiCad's files are all in the package files (N)` | error | a slot was lost when the filled vias were split into their own file |
 | `drill: every via is a through via F.Cu-B.Cu` | error | a blind, buried or micro via |
 | `drill: pcbnew and the board text list the same number of vias` | error | the board text parser and pcbnew disagree (report it as a bug) |
 | `drill: pcbnew sees the same filled vias (...)` | error | the vias pcbnew reports as filled and capped are not the set found in the board text; with `require_filled_vias`, also a board with none |

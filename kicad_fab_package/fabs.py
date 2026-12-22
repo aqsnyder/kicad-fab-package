@@ -704,8 +704,9 @@ def spec_rows(facts, spec):
     rows['min_track'] = ('Narrowest routed track', '%s mm' % _mm(track) if track else None)
     rows['min_track_space'] = ('Minimum track / gap', None)     # the gap is not measured: [spec] gives it
     rows['min_hole'] = ('Minimum plated drill', '%s mm' % _mm(min(dias)) if dias else None)
-    rows['holes'] = ('Holes', '%d plated, %d plated filled-and-capped (IPC-4761 Type VII), %d non-plated' % (
-        facts.get('drill_pth', 0), facts.get('drill_filled', 0), facts.get('drill_npth', 0)))
+    rows['holes'] = ('Holes', '%d plated, %d plated filled-and-capped (IPC-4761 Type VII), %d non-plated%s' % (
+        facts.get('drill_pth', 0), facts.get('drill_filled', 0), facts.get('drill_npth', 0),
+        ', %d slots' % facts['drill_slots'] if facts.get('drill_slots') else ''))
     rows['impedance'] = ('Impedance control', s.get('impedance'))
     rows['edge'] = ('Edge features', s.get('edge'))
     out = []
@@ -754,8 +755,11 @@ def spec_md(fab, facts, lines, parts, rules, files):
                     {'pcbway': ' (PCBWay: *Via in pad* / resin-plugged vias, an advanced option)',
                      'jlcpcb': ' (JLCPCB: *Via Covering: Epoxy Filled & Capped*)'}.get(fab, ''),
                     name, facts.get('drill_pth', 0), name, facts.get('drill_npth', 0)), '']
-    out += ['**Outline.** Every cut-out and slot is on the outline layer (`Edge_Cuts`); the drill files hold round '
-            'holes only. Route to the centre of the outline line.', '']
+    n_slots = facts.get('drill_slots', 0)
+    out += ['**Outline.** ' + ('Every cut-out is on the outline layer (`Edge_Cuts`); the drill files hold %d slots besides '
+                               'the round holes, as routed moves (`G00` / `G01`).' % n_slots if n_slots else
+                               'Every cut-out and slot is on the outline layer (`Edge_Cuts`); the drill files hold '
+                               'round holes only.') + ' Route to the centre of the outline line.', '']
     if notes['fab']:
         out += [_bullets(notes['fab']), '']
     out += ['## 3. Assembly', '']
@@ -839,6 +843,7 @@ def board_facts(C, manifest):
         'min_track_mm': min_track_width(C.board_text),
         'drill_tools': C.counts.get('drill_tools', {}), 'drill_pth': C.counts.get('drill_pth', 0),
         'drill_filled': C.counts.get('drill_filled', 0), 'drill_npth': C.counts.get('drill_npth', 0),
+        'drill_slots': C.counts.get('drill_slots', 0),
         'fiducials': getattr(C, 'fiducials', []),
     }
 

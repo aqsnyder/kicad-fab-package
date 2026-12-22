@@ -82,7 +82,7 @@ What lands in DIR (bom/ belongs to the BOM tool, kicad-macrofab-bom, and is only
 Checks (an error makes the exit code 1; a warning is only printed): X2 off; Gerbers identical to an explicit
 pinned-flag plot; outline Gerber extents = the pcbnew centre-line box; every drill hit inside the outline and on a
 copper flash on both outer layers; filled vias found exactly once (a board with none passes unless
---require-filled-vias); no slots in the drill files; XYRS inside 0..W x
+--require-filled-vias); no slots in the drill files for MacroFab, and for the other fabs every slot kept; XYRS inside 0..W x
 0..H; board and schematic agree on DNP / BOM exclusion / value / footprint / MPN; Populate 1 = the kicad-cli BOM;
 fitted parts have an MPN; ASCII fields; pos rows and frame; XYRS frame and rotation against the KiCad pos file;
 NO PASTE ON A POPULATE 0 PART, checked twice: in the board (no pad on a paste layer and no footprint graphic on
@@ -594,7 +594,8 @@ class Excellon:
         for ln in lines[:cut]:
             m = re.match(r'^T(\d+)C([\d.]+)', ln)
             if m:
-                self.tools[int(m.group(1))] = {'dia': float(m.group(2)), 'lines': pending + [ln], 'hits': []}
+                self.tools[int(m.group(1))] = {'dia': float(m.group(2)), 'lines': pending + [ln], 'hits': [],
+                                              'routes': []}
                 pending = []
             elif ln.startswith('; #@! TA.'):
                 pending.append(ln)
@@ -613,8 +614,12 @@ class Excellon:
             if m:
                 cur = int(m.group(1))
                 continue
-            if re.search(r'G85|^G0[01]|^M1[56]', s):
+            if re.search(r'G85|^G0[01]|^M1[56]', s) or (s == 'G05' and cur is not None):
+                if cur is None or cur not in self.tools:
+                    raise StepError('slot before a known tool: %s' % s)
                 self.slot_lines.append(s)
+                self.tools[cur]['routes'].append(ln)
+                continue
             m = re.match(r'^(?:X(-?[\d.]+))?(?:Y(-?[\d.]+))?$', s)
             if s and m and (m.group(1) or m.group(2)):
                 x = float(m.group(1)) if m.group(1) else x
@@ -632,17 +637,23 @@ class Excellon:
     def hits(self):
         return [(t, xy, d['dia']) for t, d in self.tools.items() for xy, _ in d['hits']]
 
-    def write(self, path, keep_tools, note):
-        """Write with only keep_tools ({tool: [hit lines]}); note goes in as a comment after the first header line."""
+    def slots(self):
+        """How many slots the file routes (G00 .. M15 G01 .. M16) or drills with G85."""
+        return sum(1 for s in self.slot_lines if s.startswith('G01') or 'G85' in s)
+
+    def write(self, path, keep_tools, note, routes=False):
+        """Write with only keep_tools ({tool: [hit lines]}), and with routes the tools' slots after their hits; note
+        goes in as a comment after the first header line."""
+        used = [t for t, d in self.tools.items() if keep_tools.get(t) or (routes and d['routes'])]
         out = [self.pre[0], '; ' + note] + self.pre[1:]
-        for t, d in self.tools.items():
-            if keep_tools.get(t):
-                out += d['lines']
+        for t in used:
+            out += self.tools[t]['lines']
         out += self.post_tools + ['%'] + self.body_pre
-        for t in self.tools:
-            if keep_tools.get(t):
-                out.append('T%d' % t)
-                out += keep_tools[t]
+        for t in used:
+            out.append('T%d' % t)
+            out += keep_tools.get(t, [])
+            if routes:
+                out += self.tools[t]['routes']
         out += self.tail or ['M30']
         with open(path, 'w', encoding='utf-8', newline='') as f:
             f.write(self.eol.join(out) + self.eol)
@@ -1003,8 +1014,17 @@ def step_drill(C):
             ' / '.join(pth.pre[:8]))
     slots = pth.slot_lines + npth.slot_lines
     pad_slots = [(f['ref'], s) for f in C.pcb['footprints'] for s in f['slots']]
-    C.check('drill: no slots / routed holes (MacroFab wants slots on Edge.Cuts)', not slots and not pad_slots,
-            '%d drill-file lines, pads %s' % (len(slots), pad_slots))
+    n_slots = pth.slots() + npth.slots()
+    try:
+        for_macrofab = 'macrofab' in fabs.parse_fabs(C.fabs, C.props.get('FAB', ''))
+    except fabs.RulesError:                  # the fab step reports it
+        for_macrofab = True
+    if for_macrofab:
+        C.check('drill: no slots / routed holes (MacroFab wants slots on Edge.Cuts)', not slots and not pad_slots,
+                '%d drill-file lines, pads %s' % (len(slots), pad_slots))
+    else:
+        C.check('drill: every oval pad hole is a slot in the drill files (%d)' % len(pad_slots),
+                n_slots == len(pad_slots), '%d slots in the files, pads %s' % (n_slots, pad_slots))
     bad_vias = [v for v in C.text_vias if v['kind'] or '"F.Cu" "B.Cu"' not in v['layers']]
     C.check('drill: every via is a through via F.Cu-B.Cu', not bad_vias, '%d others' % len(bad_vias))
     C.check('drill: pcbnew and the board text list the same number of vias',
@@ -1043,7 +1063,8 @@ def step_drill(C):
     names = {'pth': '%s_PTH.drl' % C.prefix, 'filled': '%s_PTH_FILLED.drl' % C.prefix, 'npth': '%s_NPTH.drl' % C.prefix}
     n_moved = sum(len(v) for v in moved.values())
     pth_out = C.put(os.path.join(fab, names['pth']))
-    pth.write(pth_out, keep, '%d filled-and-capped vias moved to %s by export_fab.py' % (n_moved, names['filled']))
+    pth.write(pth_out, keep, '%d filled-and-capped vias moved to %s by export_fab.py' % (n_moved, names['filled']),
+              routes=True)
     fil_out = C.put(os.path.join(fab, names['filled']))
     pth.write(fil_out, moved, 'Filled and capped vias (IPC-4761 Type VII, non-conductive fill, capped): %d holes split '
                               'from %s by export_fab.py' % (n_moved, names['pth']))
@@ -1059,7 +1080,11 @@ def step_drill(C):
     counts = {'pth': len(P.hits()), 'filled': len(F.hits()), 'npth': len(N.hits())}
     C.check('drill: PTH + filled = KiCad PTH (%d + %d = %d)' % (counts['pth'], counts['filled'], n_before),
             counts['pth'] + counts['filled'] == n_before and counts['filled'] == len(filled))
+    C.check('drill: the slots of KiCad\'s files are all in the package files (%d)' % n_slots,
+            P.slot_lines == pth.slot_lines and N.slot_lines == npth.slot_lines and not F.slot_lines,
+            'PTH %d, filled %d, NPTH %d' % (P.slots(), F.slots(), N.slots()))
     C.counts.update({'drill_' + k: v for k, v in counts.items()})
+    C.counts['drill_slots'] = n_slots
     C.counts['drill_tools'] = {
         'pth': ['%.3f x%d' % (d['dia'], len(d['hits'])) for d in P.tools.values() if d['hits']],
         'filled': ['%.3f x%d' % (d['dia'], len(d['hits'])) for d in F.tools.values() if d['hits']],

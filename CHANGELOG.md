@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Plated slots (oval pad holes, such as a USB-C connector's shell pads) were dropped from `NAME_PTH.drl` when the
+  filled vias were split out. They are now written, and a check compares them with KiCad's own file.
+
+### Changed
+
+- Slots in the drill files fail the run only when `macrofab` is among the fabs. For PCBWay, Fumax and JLCPCB the check
+  is that every oval pad hole is a slot in the files, and the spec sheet gives their number.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
