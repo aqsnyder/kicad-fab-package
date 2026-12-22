@@ -277,11 +277,29 @@ class ExcellonTest(TmpDirTest):
     def test_slots_and_errors(self):
         slot = EXCELLON.replace('X20.0Y-8.0', 'G00X20.0Y-8.0\nM15\nG01X21.0Y-8.0\nM16')
         ex = ef.Excellon(write(os.path.join(self.tmp, 's.drl'), slot))
-        self.assertTrue(ex.slot_lines)
+        self.assertEqual(ex.slot_lines, ['G00X20.0Y-8.0', 'M15', 'G01X21.0Y-8.0', 'M16'])
+        self.assertEqual(ex.slots(), 1)
+        with self.assertRaises(ef.StepError):
+            ef.Excellon(write(os.path.join(self.tmp, 'bad3.drl'), EXCELLON.replace('T1\nX10', 'G00X1Y1\nT1\nX10')))
         with self.assertRaises(ef.StepError):
             ef.Excellon(write(os.path.join(self.tmp, 'bad.drl'), EXCELLON.replace('%\n', '')))
         with self.assertRaises(ef.StepError):
             ef.Excellon(write(os.path.join(self.tmp, 'bad2.drl'), EXCELLON.replace('T1\nX10', 'X10')))
+
+
+    def test_split_keeps_the_slots(self):
+        slot = EXCELLON.replace('X20.0Y-8.0', 'G00X20.0Y-8.0\nM15\nG01X21.0Y-8.0\nM16\nG05')
+        ex = ef.Excellon(write(os.path.join(self.tmp, 's.drl'), slot))
+        keep = {t: [ln for _, ln in d['hits']] for t, d in ex.tools.items()}
+        self.assertEqual(keep[2], [])                       # a tool with slots and no round hole
+        moved = {1: [keep[1].pop(0)]}
+        a, b = os.path.join(self.tmp, 'keep.drl'), os.path.join(self.tmp, 'moved.drl')
+        ex.write(a, keep, 'note A', routes=True)
+        ex.write(b, moved, 'note B')
+        A, B = ef.Excellon(a), ef.Excellon(b)
+        self.assertEqual(A.slot_lines, ex.slot_lines)
+        self.assertEqual((A.slots(), A.tools[2]['dia']), (1, ex.tools[2]['dia']))
+        self.assertEqual((B.slots(), list(B.tools)), (0, [1]))
 
 
 class BoardTextTest(unittest.TestCase):

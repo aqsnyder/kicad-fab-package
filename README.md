@@ -232,8 +232,8 @@ All 23 keys are in [docs/configuration.md](docs/configuration.md).
   track gaps; see [the profiles' limits](docs/fabs.md#limits).
 - The bottom-side rotation rule (KiCad orientation + 180) matches MacroFab's own generator; check bottom-side pin 1
   in MacroFab's placement view (the manifest lists every part's pad-1 offset).
-- Through vias only (blind or buried vias fail a check), no slots or routed holes in the drill files (draw slots on
-  Edge.Cuts), and the board must plot with the absolute origin (`useauxorigin no`).
+- Through vias only (blind or buried vias fail a check), and the board must plot with the absolute origin
+  (`useauxorigin no`). MacroFab wants slots drawn on Edge.Cuts, so for it a slot in the drill files fails a check.
 - Fiducials and mounting holes are recognised by designator (`FID*`, `H*`) or by KiCad's `Fiducial` / `MountingHole`
   footprint libraries unless you configure `non_part_refs` / `non_part_libs`.
 - Non-ASCII characters in Value, Footprint or MPN fail a check and are written as `?` in the XYRS (the rest of the
