@@ -2,6 +2,8 @@
 
 parse_top(text)        -> list of top-level items: {head, node, start, end, uuid}
                           node = [head, child, ...]; atoms are raw token strings (quoted strings keep their quotes).
+top_spans(text)        -> [(head, start, end)] of the top-level items, without parsing them (fast on a large board)
+mend(text)             -> the text with the bracket an early KiCad 9.0 left out of teardrop settings
 parse_tree(text, pos)  -> one list parsed from text[pos] == '(' as an SNode, which also records the text span of
                           itself (.start, .end) and of every child (.spans[i]); used for sub-item text splices.
 canon(node)            -> canonical one-line text (whitespace-insensitive comparison key)
@@ -14,6 +16,8 @@ read_text / write_text -> byte-exact file I/O (no newline translation)
 import re
 
 _TOK = re.compile(r'\(|\)|"(?:[^"\\]|\\.)*"|[^\s()"]+', re.S)
+_PAREN = re.compile(r'"(?:[^"\\]|\\.)*"|[()]', re.S)
+_HEAD = re.compile(r'\(\s*([^\s()"]*)')
 
 # children that hold zone fill results rather than design intent
 FILL_KEYS = frozenset({'filled_polygon', 'fill_segments', 'filled_areas_thickness'})
@@ -71,6 +75,31 @@ def parse_top(text):
         else:
             pos = m.end()
     return items
+
+
+def mend(text):
+    """An early KiCad 9.0 wrote '(curved_edges no)filter_ratio 0.9)' in a pad or via with teardrops. KiCad reads that;
+    to a reader that counts brackets the board would end there."""
+    return text.replace(')filter_ratio ', ')(filter_ratio ')
+
+
+def top_spans(text):
+    """(head, start, end) of each child list of the root list. It counts brackets and does not trust the indentation,
+    which is wrong after such a missing bracket (see mend) even in a file that was repaired."""
+    out, depth, start = [], 0, 0
+    for m in _PAREN.finditer(text):
+        t = m.group(0)
+        if t == '(':
+            depth += 1
+            if depth == 2:
+                start = m.start()
+        elif t == ')':
+            depth -= 1
+            if depth == 1:
+                out.append((_HEAD.match(text, start).group(1), start, m.end()))
+            elif depth <= 0:
+                break
+    return out
 
 
 class SNode(list):

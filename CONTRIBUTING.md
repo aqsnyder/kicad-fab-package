@@ -13,7 +13,7 @@ source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -e ".[test,pdf,toml]"
 ```
 
-KiCad 10 is needed only for the integration test and for trying the commands on a real project.
+KiCad 9, 10 or 11 is needed only for the KiCad tests and for trying the commands on a real project.
 
 ## Tests
 
@@ -27,8 +27,13 @@ python -m pytest -rs
   It also checks that the newest release heading in `CHANGELOG.md` is the package's `__version__`, so a release adds
   its entry above the older ones and bumps the version in the same change.
 - `tests/test_integration_kicad.py` commits KiCad's bundled `pic_programmer` demo (or the project folder named by
-  `KFP_TEST_KICAD_PROJECT`) into a scratch repository and runs the whole flow. It skips itself, with the reason, when
-  KiCad 10 is not found; set `KFP_SKIP_INTEGRATION=1` to skip it on purpose.
+  `KFP_TEST_KICAD_PROJECT`) into a scratch repository and runs the whole flow. It also opens two small made-up designs:
+  sheets in subfolders with a shared drawing sheet, and the plated pads whose copper is not a flash at their hole.
+- `tests/test_board_reader_kicad.py` compares `board_reader.py` with KiCad: field by field with `pcbnew` on KiCad 9 and
+  10, and on KiCad 11 with the same board in the older format and with KiCad's position file. A change of
+  `pcbnew_dump()` in `export_fab.py` needs the same change in `board_reader.py`.
+- These two skip themselves, with the reason, when KiCad 9, 10 or 11 is not found. Set `KFP_SKIP_INTEGRATION=1` to skip
+  them on purpose, or `KFP_REQUIRE_KICAD=1` to make them fail instead of skipping.
 - To make sure nothing is auto-detected (as on CI, which has no KiCad), point the KiCad paths at a file that does not
   exist: a path given in `KICAD_CLI` / `KICAD_PYTHON` is used as it is, so detection never runs:
 
@@ -36,7 +41,8 @@ python -m pytest -rs
   KICAD_CLI=/nonexistent/kicad-cli KICAD_PYTHON=/nonexistent/python python -m pytest -rs
   ```
 
-CI (`.github/workflows/tests.yml`) runs the suite on Ubuntu and Windows with Python 3.9 and 3.12.
+CI (`.github/workflows/tests.yml`) runs the suite on Ubuntu and Windows with Python 3.9, 3.12 and 3.14, without KiCad,
+and once in each of KiCad's own container images for 9, 10 and 11.
 
 ## Style
 
@@ -55,4 +61,4 @@ CI (`.github/workflows/tests.yml`) runs the suite on Ubuntu and Windows with Pyt
 
 - One topic per pull request, with a test for every behaviour change.
 - Update the docs (`README.md`, `docs/`) and `CHANGELOG.md` (under *Unreleased*) in the same pull request.
-- Make sure `python -m pytest` passes without KiCad; if you have KiCad 10, run it once with KiCad too.
+- Make sure `python -m pytest` passes without KiCad; if you have KiCad, run it once with KiCad too.

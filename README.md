@@ -1,14 +1,15 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="kicad-fab-package: checked MacroFab fab + assembly packages from a git commit, for KiCad 10" width="100%">
+  <img src="docs/images/banner.png" alt="kicad-fab-package: checked MacroFab fab + assembly packages from a git commit, for KiCad 9, 10 and 11" width="100%">
 </p>
 
 # kicad-fab-package
 
-**Turn one git commit of a KiCad 10 project into a checked fabrication and assembly package, shaped for MacroFab,
-PCBWay, Fumax or JLCPCB.**
+**Turn one git commit of a KiCad 9, 10 or 11 project into a checked fabrication and assembly package, shaped for
+MacroFab, PCBWay, Fumax or JLCPCB.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.9 | 3.10 | 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
+[![KiCad 9 | 10 | 11](https://img.shields.io/badge/KiCad-9%20%7C%2010%20%7C%2011-blue.svg)](#requirements)
+[![Python 3.9 | 3.10 | 3.11 | 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
 [![tests](https://github.com/aqsnyder/kicad-fab-package/actions/workflows/tests.yml/badge.svg)](https://github.com/aqsnyder/kicad-fab-package/actions/workflows/tests.yml)
 
 `kicad-fab-export` writes the Gerbers, the drill files (filled-and-capped vias split into their own file), the
@@ -70,7 +71,7 @@ committed. This tool:
 flowchart LR
     REV["git commit (REV)"] -->|git archive| COPY["temporary project copy"]
     COPY --> CLI["kicad-cli: netlist, BOM, Gerbers, drills, pos, PDFs, STEP, ODB++"]
-    COPY --> PY["KiCad's python: pcbnew board facts"]
+    COPY --> PY["footprint facts: KiCad's python, or the board file on KiCad 11"]
     CLI --> CHK{"cross-checks"}
     PY --> CHK
     CHK --> OUT["OUT/fab, OUT/assembly, OUT/docs"]
@@ -115,18 +116,18 @@ kicad_fab_package.export_fab ...`), and `python -m kicad_fab_package` lists them
 
 | What | Needed for | Notes |
 |---|---|---|
-| **KiCad 10** (`kicad-cli` and KiCad's bundled Python with `pcbnew`) | `kicad-fab-export` (both), `kicad-macrofab-bom` and `kicad-bom-check` (`kicad-cli`) | found automatically in the standard install folders; a `kicad-cli` older than 10 gets a warning |
+| **KiCad 9, 10 or 11** (tested with 9.0.9, 10.0.9 and 11.0.0 RC1) | `kicad-cli`: `kicad-fab-export`, `kicad-macrofab-bom` and `kicad-bom-check`; KiCad's bundled Python with `pcbnew`: `kicad-fab-export` on KiCad 9 and 10 | found automatically in the standard install folders; a `kicad-cli` older than 9 gets a warning. KiCad 11 has no `pcbnew` module: there the tool reads the board file itself |
 | **git** on `PATH` | every command except `kicad-bomdiff` | the project must be committed |
-| **Python 3.9 or newer** | running the tools | any Python; KiCad's own Python is started as a subprocess for one board query (and the iBOM) |
+| **Python 3.9 or newer** | running the tools | any Python; on KiCad 9 and 10 KiCad's own Python is started as a subprocess for one board query (and the iBOM) |
 | `openpyxl` | BOM xlsx | installed with the package |
 | `pypdf` (optional, `[pdf]`) | one two-page assembly PDF | without it the two pages stay two files (a warning); the designator check below still runs on them |
 | `PyMuPDF` (optional, `[pdf]`) | checking every designator is printed on the assembly drawing | without it that check is skipped with a warning (`assembly PDF: designators not checked (no PyMuPDF)`). **PyMuPDF is licensed AGPL-3.0**; it is an optional dependency you install yourself and is never bundled with this MIT-licensed package |
 | `tomli` (optional, `[toml]`) | `kicad-fab.toml` on Python < 3.11 | JSON config files need nothing |
-| [InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom) (optional) | the iBOM page | an unpacked package folder passed with `--ibom-pkg`; without it the iBOM is skipped with a warning |
+| [InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom) (optional) | the iBOM page | an unpacked package folder passed with `--ibom-pkg`; without it the iBOM is skipped with a warning. It needs KiCad 9 or 10: with KiCad 11 the iBOM is always skipped, because InteractiveHtmlBom reads the board with `pcbnew` |
 
 ## Quick start
 
-From a git repository holding one KiCad 10 project whose board has a `REVISION` text variable:
+From a git repository holding one KiCad project whose board has a `REVISION` text variable:
 
 ```bash
 cd my-board-repo
@@ -214,16 +215,22 @@ baseline_label = "v1.0"
 | Environment variable | Meaning |
 |---|---|
 | `KICAD_CLI` | the `kicad-cli` to use (else the newest standard install, else `PATH`) |
-| `KICAD_PYTHON`, `KICAD10_PYTHON` | KiCad's Python with `pcbnew` (else the one next to `kicad-cli`) |
-| `KICAD10_3DMODEL_DIR` | KiCad's 3-D model library |
+| `KICAD_PYTHON`, `KICAD<N>_PYTHON` | the Python of KiCad 9 or 10 with `pcbnew` (else the one next to `kicad-cli`) |
+| `KICAD<N>_3DMODEL_DIR` | KiCad's 3-D model library |
 | `KICAD_FAB_CONFIG` | the config file |
+
+`<N>` is the major version of the `kicad-cli` in use: `KICAD9_3DMODEL_DIR` with KiCad 9, and so on.
 
 All 23 keys are in [docs/configuration.md](docs/configuration.md).
 
 ## Limitations and known issues
 
-- **KiCad 10 only** (its board format and `kicad-cli` options). The project must be committed, and its folder must
-  hold exactly one `.kicad_pro`.
+- **KiCad 9, 10 and 11**, and a KiCad version cannot open a project saved by a newer one. KiCad 9 has no filled or
+  capped vias, so its boards get an empty filled-via drill file. With KiCad 11 there is no iBOM.
+- KiCad 11 can scale a footprint. KiCad 11.0.0 RC1 applies the scale twice to the custom-shape pads of such a part in
+  the Gerber and ODB++ files. The export names these parts in a warning: compare the Gerbers with the board.
+- The project must be committed, its folder must hold exactly one `.kicad_pro`, and its schematic sheets must lie in
+  that folder or its subfolders. A sheet whose file name holds a text variable (`${NAME}.kicad_sch`) is not found.
 - **Four fabs**: MacroFab (the XYRS, the upload zip, the BOM xlsx and the DFM notes follow MacroFab's rules), and the
   PCBWay, Fumax and JLCPCB [profiles](docs/fabs.md). The PCBWay and Fumax profiles follow packages those fabs built
   from; the **JLCPCB profile follows JLCPCB's documentation only** and applies no rotation corrections. Another fab
@@ -248,9 +255,9 @@ More in [Troubleshooting](docs/troubleshooting.md).
 
 ## Contributing
 
-Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). The unit tests need no KiCad; the
-integration test runs the whole flow on KiCad's `pic_programmer` demo when KiCad 10 is installed and skips itself
-otherwise.
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). The unit tests need no KiCad. The
+KiCad tests run the whole flow on KiCad's `pic_programmer` demo and compare the board reader with KiCad on its demo
+boards; they skip themselves when KiCad 9, 10 or 11 is not installed.
 
 ## License and credits
 
@@ -259,8 +266,8 @@ MIT; see [LICENSE](LICENSE).
 - `lz_decompress_b64` in `kicad_fab_package/export_fab.py` (reads the data of the InteractiveHtmlBom page) and the
   compressor in `tests/test_export_fab.py` are Python ports of [lz-string](https://github.com/pieroxy/lz-string),
   MIT License, Copyright (c) 2013 pieroxy.
-- The tools drive [KiCad](https://www.kicad.org) (`kicad-cli` and its `pcbnew` module) as external programs; KiCad is
-  not included.
+- The tools drive [KiCad](https://www.kicad.org) (`kicad-cli`, and its `pcbnew` module on KiCad 9 and 10) as external
+  programs; KiCad is not included.
 - Optional dependencies are installed separately and not bundled: [openpyxl](https://openpyxl.readthedocs.io) (MIT),
   [pypdf](https://github.com/py-pdf/pypdf) (BSD-3-Clause), [PyMuPDF](https://github.com/pymupdf/PyMuPDF)
   (**AGPL-3.0**), [tomli](https://github.com/hukkin/tomli) (MIT) and

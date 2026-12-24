@@ -17,7 +17,9 @@ REV is any commit (a commit object on no branch works). The board, schematic and
 project copy (as kicad-project-copy makes) in a temp folder. With a library configured (--library-dir, relative to
 the project folder: a submodule, or a folder of this repository such as ../lib), its files are added to the copy, and
 its 3-D models (--library-model-paths) at the board's library gitlink (a folder: at REV) are staged next to it (the
-main checkout's library is used when a linked worktree's submodule is empty). Nothing in the repo is written. NAME defaults to the name template, '{project}_v{revision}'
+main checkout's library is used when a linked worktree's submodule is empty). Nothing in the repo is written. Footprint
+positions, pads and vias come from KiCad's pcbnew Python module on KiCad 9 and 10, and from board_reader.py, which
+reads the board file itself, on KiCad 11. NAME defaults to the name template, '{project}_v{revision}'
 ({project} = the KiCad project name, {revision} = the board's REVISION property).
 
 What lands in DIR (bom/ belongs to the BOM tool, kicad-macrofab-bom, and is only read here):
@@ -57,7 +59,8 @@ What lands in DIR (bom/ belongs to the BOM tool, kicad-macrofab-bom, and is only
                                    the board's sheet, DNP sketched and crossed out, black and white. Without pypdf:
                                    NAME_assembly_top.pdf and NAME_assembly_bottom.pdf instead (a warning).
              NAME_ibom.html        InteractiveHtmlBom (--ibom-pkg: the unpacked package dir; run with KiCad's python),
-                                   pin 1 highlighted on every part.
+                                   pin 1 highlighted on every part. Skipped with a warning on KiCad 11, whose
+                                   Python has no pcbnew module.
   docs/      NAME_schematic.pdf    the whole hierarchy, built-in default colour theme.
              NAME.step             board + 3-D models (--subst-models), DNP parts left out (--step-with-dnp keeps
                                    them), origin = the XYRS corner, so the board spans 0..W x 0..H mm. Models resolve
@@ -80,8 +83,8 @@ What lands in DIR (bom/ belongs to the BOM tool, kicad-macrofab-bom, and is only
                                    the project folder at REV (--fab-rules). See docs/fabs.md and fabs.py.
 
 Checks (an error makes the exit code 1; a warning is only printed): X2 off; Gerbers identical to an explicit
-pinned-flag plot; outline Gerber extents = the pcbnew centre-line box; every drill hit inside the outline and on a
-copper flash on both outer layers; filled vias found exactly once (a board with none passes unless
+pinned-flag plot; outline Gerber extents = the board's centre-line box; every drill hit inside the outline and on the
+copper of its pad or via on both outer layers; filled vias found exactly once (a board with none passes unless
 --require-filled-vias); no slots in the drill files for MacroFab, and for the other fabs every slot kept; XYRS inside 0..W x
 0..H; board and schematic agree on DNP / BOM exclusion / value / footprint / MPN; Populate 1 = the kicad-cli BOM;
 fitted parts have an MPN; ASCII fields; pos rows and frame; XYRS frame and rotation against the KiCad pos file;
@@ -118,9 +121,9 @@ import xml.etree.ElementTree as ET
 
 # KiCad's python runs this file as a plain script (-I) for --pcbnew-dump, which needs the standard library only
 try:
-    from . import config, fabs, kproject, models3d
+    from . import board_reader, config, fabs, kproject, models3d, sexp
 except ImportError:
-    config = fabs = kproject = models3d = None
+    board_reader = config = fabs = kproject = models3d = sexp = None
 
 TOOL = 'export_fab.py'
 MIL = 0.0254
@@ -140,9 +143,12 @@ DATE_LINE_RE = re.compile(r'CreationDate|Created by|^; DRILL file|date \d{4}-\d\
 
 # --------------------------------------------------------------------------------------------- pcbnew side
 def pcbnew_dump(board_path, out_path):
-    """Run by KiCad's python (-I): every board fact the package needs, as json."""
+    """Run by KiCad's python (-I): every board fact the package needs, as json. KiCad 11 has no pcbnew module any
+    more: board_reader.read_board() gives the same record there, so a field added here belongs there too."""
     import pcbnew
     b = pcbnew.LoadBoard(board_path)
+    if b is None:
+        raise SystemExit('KiCad %s cannot open the board (was it saved by a newer KiCad?)' % pcbnew.Version())
     nm = 1e6
 
     def cast(item):
@@ -576,6 +582,39 @@ def gerber_objects(path):
     return out
 
 
+def hits_off_copper(hits, layer, board_text, regions=False):
+    """The plated hits, of (x, y) in mm, that miss the copper of an outer layer, and those whose ring is removed there.
+    layer: gerber_objects() of its Gerber. A hit has a flash at its own point or, as the board says, at the pad's copper
+    offset. regions: the board plots without aperture macros, so a pad that would need one is a region around the
+    hit."""
+    def key(x, y):
+        return round(x * 1000), round(y * 1000)                  # um
+
+    def near(table, xy):
+        kx, ky = key(*xy)
+        return next((table[kx + i, ky + j] for i in (0, -1, 1) for j in (0, -1, 1) if (kx + i, ky + j) in table), None)
+
+    def inside(xy, pts):
+        """Ray casting, on the contour's vertices."""
+        x, y = xy
+        return sum((a[1] > y) != (b[1] > y) and x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]
+                   for a, b in zip(pts, pts[1:] + pts[:1])) % 2 == 1
+
+    flashes = {key(x, y): True for x, y, _, _ in layer['flashes']}
+    rest = [xy for xy in hits if not near(flashes, xy)]
+    if not rest:
+        return [], []
+    contours = sorted((pts for pts, pol in layer['regions'] if pol == 'D'), key=len) if regions else []   # pads first
+    holes = {key(x / 1e6, -y / 1e6): (centres, bare) for (x, y), centres, bare in board_reader.plated_holes(board_text)}
+    off, no_ring = [], []
+    for xy in rest:
+        centres, bare = near(holes, xy) or ([], False)
+        if any(near(flashes, (x / 1e6, -y / 1e6)) for x, y in centres) or any(inside(xy, pts) for pts in contours):
+            continue
+        (no_ring if bare else off).append(xy)
+    return off, no_ring
+
+
 def x2_attribute_lines(path):
     return sum(1 for ln in read_text(path).splitlines() if re.match(r'^%T[FAOD]', ln.strip()))
 
@@ -659,23 +698,30 @@ class Excellon:
             f.write(self.eol.join(out) + self.eol)
 
 
+def board_items(text, *heads):
+    """The parsed top-level items of a .kicad_pcb text whose head is in heads."""
+    return [sexp.parse_span(text, start)[0] for head, start, _ in sexp.top_spans(text) if head in heads]
+
+
 def board_vias_text(text):
-    """Top-level vias from the .kicad_pcb text: (x, y, drill, filled, capped, header). Defaults from (setup ...)."""
-    setup = re.search(r'\n\t\(setup\n(.*?)\n\t\)\n', text, re.S)
-    sdef = setup.group(1) if setup else ''
-    dfill = bool(re.search(r'^\t\t\(filling yes\)', sdef, re.M))
-    dcap = bool(re.search(r'^\t\t\(capping yes\)', sdef, re.M))
+    """Top-level vias from the .kicad_pcb text: (x, y, drill, filled, capped, kind, layers). Defaults from (setup ...);
+    a KiCad 9 board has no filling or capping, so its vias have neither."""
+    items = board_items(text, 'setup', 'via')
+    setup = next((n for n in items if n[0] == 'setup'), ['setup'])
+
+    def flag(node, key, default):
+        c = sexp.get(node, key)
+        return c[1] == 'yes' if c is not None and c[1:2] in (['yes'], ['no']) else default
+
+    dfill, dcap = flag(setup, 'filling', False), flag(setup, 'capping', False)
     vias = []
-    for m in re.finditer(r'\n\t\(via([^\n]*)\n(.*?)\n\t\)', text, re.S):
-        body = m.group(2)
-        at = re.search(r'\(at ([-\d.]+) ([-\d.]+)\)', body)
-        dr = re.search(r'\(drill ([\d.]+)\)', body)
-        fi = re.search(r'^\t\t\(filling (yes|no)\)', body, re.M)
-        ca = re.search(r'^\t\t\(capping (yes|no)\)', body, re.M)
-        lay = re.search(r'\(layers ([^)]*)\)', body)
-        vias.append({'x': float(at.group(1)), 'y': float(at.group(2)), 'drill': float(dr.group(1)),
-                     'filled': (fi.group(1) == 'yes') if fi else dfill, 'capped': (ca.group(1) == 'yes') if ca else dcap,
-                     'kind': m.group(1).strip(), 'layers': lay.group(1) if lay else ''})
+    for n in items:
+        if n[0] != 'via':
+            continue
+        at, layers = sexp.get(n, 'at'), sexp.get(n, 'layers') or ['layers']
+        vias.append({'x': float(at[1]), 'y': float(at[2]), 'drill': float(sexp.get(n, 'drill')[1]),
+                     'filled': flag(n, 'filling', dfill), 'capped': flag(n, 'capping', dcap),
+                     'kind': ' '.join(t for t in n[1:] if isinstance(t, str)), 'layers': ' '.join(layers[1:])})
     return vias
 
 
@@ -690,6 +736,7 @@ class Ctx:
         self.counts = collections.OrderedDict()
         self.outputs = []      # absolute paths written
         self.notes = []
+        self.kicad_major = None     # of kicad-cli
 
     def check(self, name, ok, detail='', level='error'):
         self.checks.append({'name': name, 'level': level, 'ok': bool(ok), 'detail': detail})
@@ -789,35 +836,55 @@ def step_project(C):
 
 
 def step_board_facts(C):
-    t = read_text(C.board).replace('\r\n', '\n')   # git archive applies core.autocrlf: the copy can be CRLF
+    missing = kproject.missing_drawing_sheets(C.proj, C.pname)
+    C.check('project copy: every drawing sheet the project names is in it', not missing,
+            ', '.join(missing) + ': the PDFs show KiCad\'s default sheet where KiCad cannot find it' if missing else '',
+            level='warn')
+    t = sexp.mend(read_text(C.board).replace('\r\n', '\n'))   # git archive applies core.autocrlf: it can be CRLF
     C.board_text = t
-    pp = re.search(r'\(pcbplotparams\n(.*?)\n\t\t\)', t, re.S)
+    items = board_items(t, 'layers', 'setup', 'property')
+    pp = sexp.get(next((n for n in items if n[0] == 'setup'), ['setup']), 'pcbplotparams')
     if not pp:
         raise StepError('no (pcbplotparams) in the board')
-    C.plot_params = dict(re.findall(r'^\t\t\t\((\w+) ("[^"]*"|[^()\s]+)\)$', pp.group(1), re.M))
-    C.props = dict(re.findall(r'^\t\(property "([^"]+)" "([^"]*)"\)', t, re.M))
+    C.plot_params = {c[0]: c[1] for c in pp[1:] if len(c) == 2}
+    C.props = {board_reader.unquote(n[1]): board_reader.unquote(n[2]) for n in items if n[0] == 'property'}
     C.revision = C.props.get('REVISION', '')
     C.prefix = C.a.name or config.format_name(C.s.name_template, C.pname, C.revision)
     if not C.prefix or not re.match(r'^[A-Za-z0-9_.-]+$', C.prefix):
         raise StepError('no usable NAME (board property REVISION=%r); pass --name' % C.revision)
     C.upload_base = upload_base(C.prefix)
-    lay = re.search(r'\n\t\(layers\n(.*?)\n\t\)', t, re.S)
-    C.layers = [(int(n), canon, kind, user) for n, canon, kind, user in
-                re.findall(r'^\t\t\((\d+) "([^"]+)" (\w+)(?: "([^"]*)")?\)', lay.group(1), re.M)]
+    C.layers = [(int(n[0]), board_reader.unquote(n[1]), n[2], board_reader.unquote(n[3]) if len(n) > 3 else '')
+                for n in next(n for n in items if n[0] == 'layers')[1:]]
     cu = [l for l in C.layers if l[1].endswith('.Cu')]
     order = lambda l: (0, 0) if l[1] == 'F.Cu' else ((2, 0) if l[1] == 'B.Cu' else (1, int(l[1][2:-3])))  # noqa: E731
     C.copper = sorted(cu, key=order)
     C.text_vias = board_vias_text(t)
+    fmt = sexp.board_version(t)
+    if not C.kpy and fmt and fmt > board_reader.KNOWN_FORMAT:
+        C.check('board: format %d is newer than the newest the board reader knows (%d)'
+                % (fmt, board_reader.KNOWN_FORMAT), False, 'compare the XYRS with the KiCad pos file', level='warn')
+    scaled = board_reader.scaled_custom_pads(t) if C.kicad_major == 11 else []
+    if scaled:
+        C.check('board: %s with custom-shape pads: compare the Gerbers with the board'
+                % plural(len(scaled), 'scaled footprint'), False,
+                '%s: KiCad 11.0.0 RC1 applies the scale twice to custom-shape pads in the Gerber and ODB++ files'
+                % ' '.join(sorted(scaled, key=natural_key)), level='warn')
     return 'NAME %s, REVISION %s, RELEASE_DATE %s, %d copper layers, %d vias (%d filled+capped)' % (
         C.prefix, C.revision, C.props.get('RELEASE_DATE'), len(C.copper), len(C.text_vias),
         sum(1 for v in C.text_vias if v['filled'] and v['capped']))
 
 
 def step_pcbnew(C):
-    out = os.path.join(C.work, 'pcbnew_dump.json')
-    C.run([C.kpy, '-I', os.path.abspath(__file__), '--pcbnew-dump', C.board, out])
-    with open(out, encoding='utf-8') as f:
-        C.pcb = json.load(f)
+    if C.kpy:
+        out = os.path.join(C.work, 'pcbnew_dump.json')
+        C.run([C.kpy, '-I', os.path.abspath(__file__), '--pcbnew-dump', C.board, out])
+        with open(out, encoding='utf-8') as f:
+            C.pcb = json.load(f)
+    else:                        # KiCad 11
+        try:
+            C.pcb = board_reader.read_board(C.board)
+        except board_reader.BoardFormatError as e:
+            raise StepError(str(e))
     # pcbnew's shape bounding boxes can be 1 nm off the outline (e.g. 102.300001 where the Edge.Cuts Gerber reads
     # 102.300000), and 1 nm is enough to flip the last printed digit of an XYRS coordinate (x.685 printed as x.68).
     # Round the corner to 0.1 um: far below any outline grid, far above the bbox error.
@@ -896,7 +963,7 @@ def step_gerbers(C):
                        'explicit --no-x2 --no-netlist plot (X1), not from --board-plot-params')
     jdir = src
     jobs = [f for f in os.listdir(src) if f.endswith('.gbrjob')]
-    if not jobs:   # creategerberjobfile no: KiCad 10.0.7 writes one anyway; fall back to the pinned plot's
+    if not jobs:   # creategerberjobfile no: KiCad 9 to 11 write one anyway; fall back to the pinned plot's
         jdir = xdir
         jobs = [f for f in os.listdir(xdir) if f.endswith('.gbrjob')]
     if len(jobs) != 1:
@@ -965,7 +1032,7 @@ def step_gerbers(C):
         f.write(json.dumps(job, indent=2) + '\n')
     C.gerbers = sel
     C.counts['gerber_files'] = len(sel)
-    # outline vs pcbnew
+    # outline vs the board facts
     edge = next(s for s in sel if s['layer'] == 'Edge.Cuts')
     _, pts = gerber_ops(edge['path'])
     gx0, gx1 = min(p[0] for p in pts), max(p[0] for p in pts)
@@ -973,7 +1040,8 @@ def step_gerbers(C):
     x0, y0, x1, y1 = C.pcb['edge_centreline_mm']
     d = max(abs(gx0 - x0), abs(gx1 - x1), abs(gy0 + y1), abs(gy1 + y0))
     C.outline_gerber = (gx0, gy0, gx1, gy1)
-    C.check('outline: Edge.Cuts Gerber extents = pcbnew centre-line box (Y negated)', d < 0.001,
+    C.check('outline: Edge.Cuts Gerber extents = %s centre-line box (Y negated)' % (
+        'pcbnew' if C.kpy else "the board reader's"), d < 0.001,
             'Gerber X %.4f..%.4f Y %.4f..%.4f, max diff %.4f mm' % (gx0, gx1, gy0, gy1, d))
     # silk strokes under MacroFab's 5 mil (0.127 mm) minimum line: counted for the DFM email, not a check
     thin = {}
@@ -1027,16 +1095,18 @@ def step_drill(C):
                 n_slots == len(pad_slots), '%d slots in the files, pads %s' % (n_slots, pad_slots))
     bad_vias = [v for v in C.text_vias if v['kind'] or '"F.Cu" "B.Cu"' not in v['layers']]
     C.check('drill: every via is a through via F.Cu-B.Cu', not bad_vias, '%d others' % len(bad_vias))
-    C.check('drill: pcbnew and the board text list the same number of vias',
+    C.check('drill: %s and the board text list the same number of vias' % C.facts_by,
             len(C.pcb['vias']) == len(C.text_vias), '%d vs %d' % (len(C.pcb['vias']), len(C.text_vias)))
     filled = [v for v in C.text_vias if v['filled'] or v['capped']]
-    groups = collections.defaultdict(set)   # pcbnew's own view: vias grouped by (filling mode, capping mode)
+    # pcbnew's own view: vias grouped by (filling mode, capping mode); KiCad 9 has neither, so there it is one group
+    groups = collections.defaultdict(set)
     for v in C.pcb['vias']:
         groups[(v['GetFillingMode'], v['GetCappingMode'])].add((round(v['pos_mm'][0], 4), round(v['pos_mm'][1], 4)))
     want_set = {(round(v['x'], 4), round(v['y'], 4)) for v in filled}
     required = C.s.require_filled_vias
-    C.check('drill: pcbnew sees the same filled vias (one filling/capping mode group = the board-text set)',
+    C.check('drill: %s sees the same filled vias (one filling/capping mode group = the board-text set)' % C.facts_by,
             filled_vias_seen(want_set, groups, required),
+            'KiCad 9 has no via filling or capping' if C.kicad_major == 9 else
             ', '.join('%s:%d' % ('/'.join(k), len(g)) for k, g in sorted(groups.items())))
     odd = [v for v in filled if not (v['filled'] and v['capped'])]
     C.check('drill: protected vias are all filled AND capped (Type VII)', not odd,
@@ -1113,19 +1183,17 @@ def step_drill(C):
     C.check('drill: all %d hits inside the outline (same absolute frame as the Gerbers)' % len(allhits), not outside,
             '%d outside' % len(outside))
     detail = []
+    plated = [(xy, k) for xy, k in allhits if k != 'npth']
     for lay in (C.copper[0][1], C.copper[-1][1]):
         g = next(s for s in C.gerbers if s['layer'] == lay)
-        fl, _ = gerber_ops(g['path'])
-        grid = set((round(x * 1000), round(y * 1000)) for x, y in fl)
-
-        def on_flash(xy):
-            kx, ky = round(xy[0] * 1000), round(xy[1] * 1000)
-            return any((kx + i, ky + j) in grid for i in (-1, 0, 1) for j in (-1, 0, 1))
-        plated = [(xy, k) for xy, k in allhits if k != 'npth']
-        miss = [xy for xy, k in plated if not on_flash(xy)]
-        miss_f = [xy for xy, k in plated if k == 'filled' and not on_flash(xy)]
-        detail.append('%s: %d/%d plated hits on a flash%s' % (g['board_name'], len(plated) - len(miss), len(plated),
-                                                             (' (filled missing %d)' % len(miss_f)) if miss_f else ''))
+        off, bare = hits_off_copper([xy for xy, _ in plated], gerber_objects(g['path']), C.board_text,
+                                    C.plot_params.get('disableapertmacros') == 'yes')
+        miss = [xy for xy, _ in plated if xy in off]
+        miss_f = [xy for xy, k in plated if k == 'filled' and xy in off]
+        detail.append('%s: %d/%d plated hits on a flash%s%s' % (
+            g['board_name'], len(plated) - len(miss) - len(bare), len(plated),
+            ', %d without a ring on this layer' % len(bare) if bare else '',
+            (' (filled missing %d)' % len(miss_f)) if miss_f else ''))
         C.check('drill/Gerber line-up on %s: every plated hit sits on a copper flash' % g['board_name'],
                 not miss, detail[-1] + ('; first misses %s' % miss[:4] if miss else ''))
     return 'PTH %d + FILLED %d (from %d), NPTH %d; %s' % (counts['pth'], counts['filled'], n_before, counts['npth'],
@@ -1297,7 +1365,7 @@ def step_placement(C):
         n += 1
         dev = max(dev, abs((float(pr['PosX']) - x0) / MIL - r['x']), abs((y1 + float(pr['PosY'])) / MIL - r['y']))
     C.check('XYRS vs KiCad pos: same frame on the %s whose origin is the pad centre (max diff %.3f mil)'
-            % (plural(n, 'part'), dev), n > 0 and dev < 0.05)
+            % (plural(n, 'part'), dev), dev < 0.05, '' if n else 'no such part: nothing to compare')
     shared = len([p for p in prow if p['Ref'] in xr])
     C.check('XYRS vs KiCad pos: rotation = pos Rot (top) / pos Rot + 180 (bottom) on %s %s'
             % ('the' if shared == 1 else 'all', plural(shared, 'shared part')), not rot_bad, '; '.join(rot_bad[:10]))
@@ -1427,8 +1495,9 @@ def step_sch_pdf(C):
 
 
 def step_assembly_pdf(C):
+    scale = [] if C.kicad_major == 9 else ['--scale', '1']       # KiCad 9 has no --scale: its PDF is always 1:1
     common = ['--mode-single', '--include-border-title', '--black-and-white', '--sketch-DNP-footprints-on-fab-layers',
-              '--crossout-DNP-footprints-on-fab-layers', '--drill-shape-opt', '0', '--scale', '1', '--theme',
+              '--crossout-DNP-footprints-on-fab-layers', '--drill-shape-opt', '0', *scale, '--theme',
               '_builtin_default']
     pages = []
     # DOC_TYPE feeds the drawing sheet's "${BOARD_NAME} ${DOC_TYPE} Document" title and the Sheet Title cell (~28
@@ -1498,18 +1567,34 @@ def import_pymupdf():
     return fitz
 
 
-def resolve_model(fn, proj, env):
+EMBEDDED = 'kicad-embed://'       # how a model entry names a file stored in the board
+
+
+def embedded_files(board_text):
+    """The names of the files stored in the board or in its footprints."""
+    return {board_reader.unquote(n) for n in re.findall(r'\(file\s+\(name\s+("(?:[^"\\]|\\.)*")', board_text)}
+
+
+def resolve_model(fn, proj, env, major=None, embedded=()):
+    """The file KiCad (major: its major version) takes for a footprint's model entry fn, or None. embedded: the names of
+    the files stored in the board."""
+    if fn.startswith(EMBEDDED):
+        name = fn[len(EMBEDDED):]
+        return name if name in embedded else None
     def sub(m):
         return proj if m.group(1) == 'KIPRJMOD' else env.get(m.group(1), m.group(0))
-    p = re.sub(r'\$\{([^}]+)\}', sub, fn)
-    if '${' in p:
-        return None
-    if not os.path.isabs(p):
-        p = os.path.join(proj, p)
-    cands = [p]
-    if p.lower().endswith('.wrl'):
-        cands += [p[:-4] + e for e in ('.step', '.stp', '.STEP', '.STP')]
-    return next((c for c in cands if os.path.isfile(c)), None)
+    names = [fn]
+    if (major or 0) > 10:       # KiCad 11 looks in its own library when the folder of another version has no such file
+        names.append(re.sub(r'^\$\{(KICAD\d+_3DMODEL_DIR|KISYS3DMOD)\}', '${KICAD%d_3DMODEL_DIR}' % major, fn))
+    for name in names:
+        p = re.sub(r'\$\{([^}]+)\}', sub, name)
+        if '${' in p:
+            continue
+        if not os.path.isabs(p):
+            p = os.path.join(proj, p)
+        if os.path.isfile(p):
+            return p
+    return None
 
 
 _STEP_ENTITY = re.compile(r"#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([^;]*)\)\s*;")
@@ -1567,10 +1652,13 @@ def step_step(C):
     args = ['pcb', 'export', 'step', '--force', '--subst-models', '--min-distance', '0.01mm', '--user-origin', origin]
     if not a.step_with_dnp:
         args.append('--no-dnp')
+    embedded = embedded_files(C.board_text)
     flat = []   # bare file names, copied into the project folder only where the part has no other model
     for fp in C.pcb['footprints']:
         shown = [m for m in fp['models'] if m['show']]
-        if not shown or not getattr(C, 'models_ok', False) or any(resolve_model(m['file'], C.proj, C.env) for m in shown):
+        if not shown or not getattr(C, 'models_ok', False) or \
+                any(m['file'] is None or resolve_model(m['file'], C.proj, C.env, C.kicad_major, embedded)
+                    for m in shown):
             continue
         for m in shown:
             src = os.path.join(C.models_staging, m['file'])
@@ -1597,7 +1685,8 @@ def step_step(C):
         res = []
         for m in shown:
             entries += 1
-            r = resolve_model(m['file'], C.proj, C.env)
+            r = 'extruded body' if m['file'] is None else resolve_model(m['file'], C.proj, C.env, C.kicad_major,
+                                                                        embedded)
             if r is None:
                 missing += 1
                 missing_files.append('%s: %s' % (fp['ref'], m['file']))
@@ -1653,8 +1742,8 @@ def step_odb(C):
         comp = sum(z.read(n).decode('utf-8', 'replace').count('\nCMP ') for n in names if n.endswith('/components'))
         fill = [n for n in names if '/layers/filling' in n and n.endswith('/features')]
         fill_pads = sum(len(re.findall(r'^P ', z.read(n).decode('utf-8', 'replace'), re.M)) for n in fill)
-    n_fp = sum(1 for fp in C.pcb['footprints'] if not fp['exclude_pos'] and fp['n_pads'])
-    C.check('ODB++: components = placed footprints (%d)' % n_fp, comp == n_fp, '%d CMP records' % comp, level='warn')
+    n_fp = sum(1 for fp in C.pcb['footprints'] if fp['n_pads'])      # KiCad lists DNP and pos-excluded ones too
+    C.check('ODB++: components = footprints with pads (%d)' % n_fp, comp == n_fp, '%d CMP records' % comp, level='warn')
     C.check('ODB++: filling layer carries the filled vias', fill_pads == len(C.filled_vias) if hasattr(C, 'filled_vias')
             else bool(fill), '%d pads in %s' % (fill_pads, fill), level='warn')
     return '%d members, %d components, filling layer %d pads' % (len(names), comp, fill_pads)
@@ -1677,6 +1766,12 @@ def step_ibom(C):
     if not a.ibom_pkg:
         C.check('iBOM: skipped (no --ibom-pkg)', False, level='warn')
         return 'skipped'
+    if not C.kpy:
+        C.check('iBOM: skipped, KiCad %d cannot make it' % C.kicad_major, False,
+                'InteractiveHtmlBom reads the board with KiCad\'s pcbnew Python module, which KiCad 11 no longer has. '
+                'Everything else in the package was made; an iBOM needs KiCad 9 or 10 and a board file it can open',
+                level='warn')
+        return 'skipped (KiCad %d has no pcbnew module)' % C.kicad_major
     pkg = os.path.abspath(a.ibom_pkg)
     if not os.path.isfile(os.path.join(pkg, 'InteractiveHtmlBom', 'generate_interactive_bom.py')):
         raise StepError('--ibom-pkg %s has no InteractiveHtmlBom/generate_interactive_bom.py' % pkg)
@@ -1948,10 +2043,13 @@ def main(argv=None):
         C.non_part_refs = config.compile_refs(cfg.xyrs_non_part_refs)
         C.non_part_libs = tuple(cfg.xyrs_non_part_libs)
         C.cli = kproject.kicad_cli(cfg.kicad_cli)
-        C.kpy = config.find_kicad_python(cfg.kicad_python, C.cli)
-        if not C.kpy or not os.path.exists(C.kpy):
-            raise SetupError("KiCad python not found: %s (--kicad-python, KICAD_PYTHON or KICAD10_PYTHON)" % (
-                C.kpy or 'none next to kicad-cli or in the standard install folders'))
+        C.kicad_major = config.kicad_cli_version(C.cli)[1]
+        C.kpy, C.facts_by = None, 'the board reader'
+        if C.kicad_major is None or C.kicad_major <= config.PCBNEW_MAJORS[-1]:
+            C.kpy, C.facts_by = config.find_kicad_python(cfg.kicad_python, C.cli), 'pcbnew'
+            if not C.kpy or not os.path.exists(C.kpy):
+                raise SetupError("KiCad python not found: %s (--kicad-python, KICAD_PYTHON or KICAD%d_PYTHON)" % (
+                    C.kpy or 'none next to kicad-cli or in the standard install folders', C.kicad_major or 10))
         C.repo = os.path.abspath(a.repo)
         C.top = kproject.git(C.repo, 'rev-parse', '--show-toplevel')
         C.sha = kproject.rev_sha(C.repo, a.rev)
@@ -1981,23 +2079,25 @@ def main(argv=None):
     os.makedirs(tmp, exist_ok=True)
     C.env = dict(os.environ, TEMP=tmp, TMP=tmp, PYTHONDONTWRITEBYTECODE='1')
     models_dir = config.find_kicad_3dmodel_dir(cfg.kicad_3dmodel_dir, C.cli)
-    if models_dir and a.kicad_3dmodel_dir:      # the flag wins over the environment
-        C.env['KICAD9_3DMODEL_DIR'] = C.env['KICAD10_3DMODEL_DIR'] = models_dir
-    elif models_dir:
-        C.env.setdefault('KICAD9_3DMODEL_DIR', models_dir)
-        C.env.setdefault('KICAD10_3DMODEL_DIR', models_dir)
+    if models_dir:
+        if a.kicad_3dmodel_dir:                 # the flag wins over the environment
+            C.env.update(('KICAD%d_3DMODEL_DIR' % n, models_dir) for n in config.KICAD_MAJORS)
+        for name in config.MODEL_DIR_NAMES:
+            C.env.setdefault(name, models_dir)
     C.kicad_version = 'KiCad ' + subprocess.run([C.cli, 'version'], capture_output=True, text=True).stdout.strip()
 
+    pcb = 'pcbnew facts' if C.kpy else 'footprint facts'
     plan = [('project copy', step_project, []), ('board facts', step_board_facts, ['project copy']),
-            ('pcbnew facts', step_pcbnew, ['project copy']), ('schematic facts', step_schematic, ['project copy']),
-            ('gerbers', step_gerbers, ['board facts', 'pcbnew facts']),
+            (pcb, step_pcbnew, ['project copy']),
+            ('schematic facts', step_schematic, ['project copy']),
+            ('gerbers', step_gerbers, ['board facts', pcb]),
             ('drill', step_drill, ['gerbers']),
-            ('placement (XYRS, pos)', step_placement, ['board facts', 'pcbnew facts', 'schematic facts']),
+            ('placement (XYRS, pos)', step_placement, ['board facts', pcb, 'schematic facts']),
             ('paste on unplaced parts', step_paste, ['gerbers', 'placement (XYRS, pos)']),
             ('schematic PDF', step_sch_pdf, ['board facts']),
             ('assembly PDF', step_assembly_pdf, ['board facts']),
-            ('STEP', step_step, ['board facts', 'pcbnew facts', 'schematic facts']),
-            ('ODB++', step_odb, ['board facts', 'pcbnew facts']),
+            ('STEP', step_step, ['board facts', pcb, 'schematic facts']),
+            ('ODB++', step_odb, ['board facts', pcb]),
             ('iBOM', step_ibom, ['board facts', 'placement (XYRS, pos)'])]
     status = {}
     for name, fn, deps in plan:

@@ -175,6 +175,15 @@ class BoardFactsTest(unittest.TestCase):
         self.assertIsNone(fabs.board_stackup('(kicad_pcb (setup (pad_to_mask_clearance 0)))'))
         self.assertEqual(fabs.stackup_facts(None), {})
 
+    def test_castellated_pads_on_kicad_11(self):
+        # KiCad 11 drops the stackup's token when it saves a board; the pads still say so
+        def board(version, pads):
+            return ('(kicad_pcb (version %d) (setup (stackup (layer "F.Cu" (type "copper") (thickness 0.035)))) '
+                    '(footprint "J" %s))'
+                    % (version, '(pad "1" thru_hole circle (property pad_prop_castellated))' * pads))
+        for version, pads, want in ((20261031, 1, True), (20261031, 0, False), (20260206, 1, False)):
+            self.assertEqual(fabs.board_stackup(board(version, pads))['castellated_pads'], want, (version, pads))
+
     def test_unset_finish_is_not_a_finish(self):
         st = fabs.board_stackup(BOARD.replace('"ENIG"', '"None"'))
         self.assertNotIn('finish', fabs.stackup_facts(st))

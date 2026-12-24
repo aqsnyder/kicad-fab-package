@@ -1,6 +1,7 @@
 """Project copies and library staging on synthetic git repositories (needs git; no KiCad)."""
 import datetime
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -8,8 +9,9 @@ import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
-from kicad_fab_package import kproject, models3d
+from kicad_fab_package import config, kproject, models3d
 
 from ._util import rmtree
 
@@ -55,6 +57,8 @@ PROJECT = {
     'fp-lib-table': '(fp_lib_table)\n',
     'myboard.kicad_prl': '{}',
     'Templates/note.txt': 'template',
+    'sheet.kicad_wks': '(kicad_wks)\n',
+    'sheets/logo.kicad_wks': '(kicad_wks)\n',
     'docs/readme.md': 'not copied by default',
 }
 
@@ -82,7 +86,9 @@ class ProjectCopyTest(unittest.TestCase):
         self.assertEqual(info['library'], 'library: none configured')
         proj = os.path.join(self.dest(), 'hw')
         self.assertEqual(sorted(os.listdir(proj)), ['Templates', 'fp-lib-table', 'myboard.kicad_pcb',
-                                                    'myboard.kicad_pro', 'myboard.kicad_sch', 'sub.kicad_sch'])
+                                                    'myboard.kicad_pro', 'myboard.kicad_sch', 'sheet.kicad_wks',
+                                                    'sheets', 'sub.kicad_sch'])
+        self.assertEqual(os.listdir(os.path.join(proj, 'sheets')), ['logo.kicad_wks'])    # a drawing sheet anywhere
         self.assertTrue(info['source'].startswith('git archive '))
         self.assertEqual(len(info['sha']), 40)
 
@@ -110,6 +116,57 @@ class ProjectCopyTest(unittest.TestCase):
             kproject.build(self.dest('c'), self.repo, rev='HEAD')
         with self.assertRaises(kproject.ProjectError):
             kproject.build(self.dest('d'), self.repo, rev='no-such-rev')
+
+    def commit(self, files):
+        """Write files ({repo-relative path: text}) into the repository and commit them."""
+        git(self.repo, 'add', '--', *[put(self.repo, rel, text) for rel, text in files.items()])
+        git(self.repo, 'commit', '-qm', 'change')
+
+    def test_schematic_sheets_in_subfolders(self):
+        # a sheet's file name is relative to the folder of the sheet that names it, as in KiCad
+        sheet = '(kicad_sch\n\t(sheet\n\t\t(property "Sheetfile" "%s")\n\t)\n)\n'
+        self.commit({'hw/myboard.kicad_sch': sheet % 'sch/\u00dcbersicht.kicad_sch',
+                     'hw/sch/\u00dcbersicht.kicad_sch': sheet % 'power/ldo.kicad_sch',
+                     'hw/sch/power/ldo.kicad_sch': sheet % '../../sub.kicad_sch'})
+        want = ['myboard.kicad_sch', 'sch/power/ldo.kicad_sch', 'sch/\u00dcbersicht.kicad_sch', 'sub.kicad_sch']
+        self.assertEqual(kproject.build(self.dest(), self.repo, rev='HEAD')['sheets'], want)
+        self.assertEqual(kproject.build(self.dest('wt'), self.repo, worktree=True)['sheets'], want)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(kproject.main([self.dest('cli'), '--rev', 'HEAD', '--repo', self.repo]), 0)
+        self.assertIn(' 4 .kicad_sch (4 in the hierarchy', out.getvalue())
+        git(self.repo, 'rm', '-q', 'hw/sch/power/ldo.kicad_sch')
+        git(self.repo, 'commit', '-qm', 'drop a sheet')
+        with self.assertRaises(kproject.ProjectError) as e:
+            kproject.build(self.dest('b'), self.repo, rev='HEAD')
+        self.assertIn("lacks sheets ['sch/power/ldo.kicad_sch']", str(e.exception))
+
+    def test_drawing_sheets_outside_the_project_folder(self):
+        def project(sch, pcb):
+            return json.dumps({'schematic': {'page_layout_descr_file': sch}, 'pcbnew': {'page_layout_descr_file': pcb}})
+
+        self.commit({'shared/a.kicad_wks': '(kicad_wks)', 'shared/b.kicad_wks': '(kicad_wks)'})
+        both = ['${MY_SHEETS}/a.kicad_wks', '/abs/a.kicad_wks']
+        cases = (('../shared/a.kicad_wks', '${KIPRJMOD}/../shared/b.kicad_wks', ['a.kicad_wks', 'b.kicad_wks'], []),
+                 ('sheets/logo.kicad_wks', '..\\shared\\b.kicad_wks', ['b.kicad_wks'], []),
+                 ('', 'empty.kicad_wks', [], []),                       # KiCad's default sheet, and none at all
+                 ('kicad-embed://a.kicad_wks', None, [], []),
+                 ('../shared/gone.kicad_wks', '../../a.kicad_wks', [], ['../shared/gone.kicad_wks',
+                                                                         '../../a.kicad_wks']),
+                 (both[0], both[1], [], both))
+        for i, (sch, pcb, copied, missing) in enumerate(cases):
+            self.commit({'hw/myboard.kicad_pro': project(sch, pcb)})
+            for mode in ({'rev': 'HEAD'}, {'worktree': True}):
+                dest = self.dest('%d%s' % (i, ''.join(mode)))
+                info = kproject.build(dest, self.repo, **mode)
+                self.assertEqual(info['missing_drawing_sheets'], missing)
+                shared = os.path.join(dest, 'shared')
+                self.assertEqual(sorted(os.listdir(shared)) if os.path.isdir(shared) else [], copied)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(kproject.main([self.dest('cli'), '--rev', 'HEAD', '--repo', self.repo]), 0)
+        self.assertIn('WARNING: the drawing sheet /abs/a.kicad_wks, which the project names, is not in the copy',
+                      out.getvalue())
 
     def test_detect_project_dir(self):
         self.assertEqual(kproject.detect_project_dir(self.repo, 'HEAD'), 'hw')
@@ -139,7 +196,8 @@ class ProjectCopyTest(unittest.TestCase):
 
     def test_project_paths_and_helpers(self):
         names = ['hw/a.kicad_pcb', 'hw/sub/b.kicad_sch', 'hw/Templates/t', 'hw/x.kicad_prl', 'other/c.kicad_pcb']
-        self.assertEqual(kproject.project_paths(names, 'hw', False), ['hw/a.kicad_pcb', 'hw/Templates/t'])
+        self.assertEqual(kproject.project_paths(names, 'hw', False), ['hw/a.kicad_pcb', 'hw/sub/b.kicad_sch',
+                                                                      'hw/Templates/t'])
         self.assertEqual(kproject.project_paths(names, 'hw', True), ['hw/a.kicad_pcb', 'hw/sub/b.kicad_sch',
                                                                      'hw/Templates/t'])
         self.assertEqual(kproject.norm_project_dir('./'), '')
@@ -168,6 +226,20 @@ class ProjectCopyTest(unittest.TestCase):
         self.assertEqual(kproject.extract_tar(buf.getvalue(), dest), 1)
         self.assertTrue(os.path.isfile(os.path.join(dest, 'ok', 'file.txt')))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, 'evil.txt')))
+
+
+class DrcTest(unittest.TestCase):
+    def test_refill_needs_kicad_10(self):
+        done = subprocess.CompletedProcess([], 0, '', '')
+        for major, refill, runs in ((9, True, False), (9, False, True), (10, True, True), (11, True, True)):
+            with mock.patch.object(config, 'kicad_cli_version', return_value=('%d.0.1' % major, major)), \
+                    mock.patch.object(kproject.subprocess, 'run', return_value=done) as run:
+                with self.assertRaises(kproject.ProjectError) as e:       # the stand-in writes no report
+                    kproject.run_drc('kicad-cli', 'b.kicad_pcb', 'out.json', refill=refill)
+                self.assertIn('wrote no report' if runs else 'needs KiCad 10', str(e.exception))
+                self.assertEqual(run.called, runs, (major, refill))
+                if runs:
+                    self.assertEqual('--refill-zones' in run.call_args[0][0], refill)
 
 
 @unittest.skipUnless(HAVE_GIT, 'git not installed')
@@ -224,6 +296,19 @@ class LibraryTest(unittest.TestCase):
         dest2 = os.path.join(self.tmp, 'copy2')
         info = kproject.build(dest2, self.repo, rev='HEAD', library_dir='parts')
         self.assertEqual(info['library'], 'library: 4 files of parts %s (whole tree)' % self.lib_sha[:9])
+
+    def test_a_drawing_sheet_in_the_library(self):
+        pro = put(self.repo, 'hw/myboard.kicad_pro', '{"pcbnew": {"page_layout_descr_file": "parts/s.kicad_wks"}}')
+        lib = os.path.join(self.repo, 'hw', 'parts')
+        git(lib, 'add', '--', put(lib, 's.kicad_wks'))
+        git(lib, 'commit', '-qm', 'a drawing sheet')
+        git(self.repo, 'update-index', '--cacheinfo', '160000,%s,hw/parts' % git(lib, 'rev-parse', 'HEAD'))
+        git(self.repo, 'add', '--', pro)
+        git(self.repo, 'commit', '-qm', 'use it')
+        for paths, missing in (([], []), (['footprints'], ['parts/s.kicad_wks'])):    # library_paths leaves it out
+            info = kproject.build(os.path.join(self.tmp, 'copy%d' % len(paths)), self.repo, rev='HEAD',
+                                  library_dir='parts', library_paths=paths)
+            self.assertEqual(info['missing_drawing_sheets'], missing)
 
     def test_library_modes(self):
         self.assertEqual(kproject.add_library(self.repo, 'hw', self.lib_sha, self.tmp, 'no', 'parts'),
@@ -302,6 +387,17 @@ class FolderLibraryTest(unittest.TestCase):
         info = kproject.build(os.path.join(self.tmp, 'copy3'), self.repo, rev='HEAD', project_dir='hw/board',
                               library='no', library_dir='../lib')
         self.assertEqual(info['library'], 'library: skipped')
+
+    def test_a_drawing_sheet_in_the_library(self):
+        pro = '{"schematic": {"page_layout_descr_file": "../lib/sheets/s.kicad_wks"}}'
+        git(self.repo, 'add', '--', put(self.repo, 'hw/board/myboard.kicad_pro', pro),
+            put(self.repo, 'hw/lib/sheets/s.kicad_wks'))
+        git(self.repo, 'commit', '-qm', 'a sheet in the library folder')
+        dest = os.path.join(self.tmp, 'copy')
+        info = kproject.build(dest, self.repo, rev='HEAD', project_dir='hw/board', library_dir='../lib',
+                              library_paths=['footprints'])
+        self.assertEqual(info['missing_drawing_sheets'], [])
+        self.assertTrue(os.path.isfile(os.path.join(dest, 'hw', 'lib', 'sheets', 's.kicad_wks')))
 
     def test_library_models_from_the_folder(self):
         staging = os.path.join(self.tmp, 'staging', 'hw', 'board')

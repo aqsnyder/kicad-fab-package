@@ -88,6 +88,21 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(sexp.board_version(BOARD_K9), 20241229)
         self.assertIsNone(sexp.board_version('(kicad_pcb)'))
 
+    def test_top_spans(self):
+        spans = sexp.top_spans(BOARD_K9)
+        self.assertEqual([(h, s, e) for h, s, e in spans],
+                         [(i['head'], i['start'], i['end']) for i in sexp.parse_top(BOARD_K9)])
+        # brackets in strings do not count, and neither does the indentation
+        text = '(kicad_pcb (a "x) (\\")")\n(b\n(c 1))\n)\n(tail)'
+        self.assertEqual([(h, text[s:e]) for h, s, e in sexp.top_spans(text)],
+                         [('a', '(a "x) (\\")")'), ('b', '(b\n(c 1))')])
+
+    def test_mend(self):
+        broken = '(kicad_pcb (pad (teardrops (curved_edges no)filter_ratio 0.9) (enabled yes))) (via (at 1 2)))'
+        self.assertEqual([h for h, _, _ in sexp.top_spans(broken)], ['pad'])         # the board seems to end there
+        self.assertEqual([h for h, _, _ in sexp.top_spans(sexp.mend(broken))], ['pad', 'via'])
+        self.assertEqual(sexp.mend(BOARD_K9), BOARD_K9)
+
     def test_load_board_and_byte_exact_io(self):
         d = tempfile.mkdtemp()
         p = os.path.join(d, 'b.kicad_pcb')

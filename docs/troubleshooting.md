@@ -50,20 +50,38 @@ ERROR: KiCad python not found: ../nokicad/python3 (--kicad-python, KICAD_PYTHON 
 A path given by flag, environment or config file is used as it is, without auto-detection; check it. With nothing
 given and nothing found, the message is `kicad-cli not found in the standard install folders or on PATH`. KiCad's
 Python must be the one bundled with KiCad (it is the one that can `import pcbnew`); on Linux distributions that
-package KiCad's Python module for the system Python, that is usually `/usr/bin/python3`.
+package KiCad's Python module for the system Python, that is usually `/usr/bin/python3`. The message names the variable
+of the KiCad version in use (`KICAD9_PYTHON` with KiCad 9). KiCad 11 needs no Python of its own.
 
-### A kicad-cli older than KiCad 10
+### A project saved by a newer KiCad
 
 ```text
-$ kicad-bom-check v1.1 --kicad-cli "<KiCad 9.0>/bin/kicad-cli.exe" --against ../fab/v1.1/bom/pic_programmer_v1.1_bom.csv
-WARNING: <KiCad 9.0>/bin/kicad-cli.exe is KiCad 9.0.8; these tools are written for KiCad 10 (board format, kicad-cli options). Point --kicad-cli or KICAD_CLI at a KiCad 10 kicad-cli.
+$ kicad-bom-check HEAD --out ../t5
 ERROR: BOM export failed:
 
 Failed to load schematic
 ```
 
-KiCad 9 cannot read a KiCad 10 schematic. When several KiCad versions are installed, auto-detection takes the newest
-standard install before `PATH`, so this usually only happens with an explicit path.
+A KiCad version cannot read files saved by a newer one: here KiCad 9 was given a schematic of KiCad 10.
+`kicad-fab-export` says `KiCad 9.0.9 cannot open the board (was it saved by a newer KiCad?)`. Use the `kicad-cli` of the
+KiCad version the project was saved with, or a newer one. When several KiCad versions are installed, auto-detection
+takes the newest standard install before `PATH`, so this usually only happens with an explicit path.
+
+### A kicad-cli older than KiCad 9
+
+A warning of this form:
+
+```text
+WARNING: <KiCad 8.0>/bin/kicad-cli.exe is KiCad 8.0.9; these tools are written for KiCad 9, 10 and 11 (board format, kicad-cli options). Point --kicad-cli or KICAD_CLI at the kicad-cli of one of them.
+```
+
+The commands go on, but nothing is tested with such a version.
+
+### iBOM: skipped, KiCad 11 cannot make it
+
+[InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom) reads a KiCad board with KiCad's `pcbnew`
+Python module, and KiCad 11 no longer has that module. The rest of the package is made as usual. For an iBOM, run the
+export with KiCad 9 or 10 on a commit whose board file that version can open.
 
 ### Cannot auto-detect the project folder
 

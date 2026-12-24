@@ -4,16 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kicad-fab-package"
-version = "0.2.0"
-description = "Export a checked KiCad 10 fabrication and assembly package from a git commit, shaped for MacroFab, PCBWay, Fumax or JLCPCB: Gerbers, drills with filled vias split out, placement files, BOMs, PDFs, STEP, ODB++ and the upload zips."
+version = "0.3.0"
+description = "Export a checked fabrication and assembly package from a git commit of a KiCad 9, 10 or 11 project, shaped for MacroFab, PCBWay, Fumax or JLCPCB: Gerbers, drills with filled vias split out, placement files, BOMs, PDFs, STEP, ODB++ and the upload zips."
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 authors = [{name = "Aaron Snyder"}]
 keywords = [
-    "kicad", "kicad-cli", "pcb", "pcba", "eda", "gerber", "excellon", "macrofab", "pcbway", "fumax", "jlcpcb", "bom",
-    "xyrs",
-    "pick-and-place", "fabrication", "assembly", "manufacturing",
+    "kicad", "kicad-cli", "kicad-9", "kicad-10", "kicad-11", "pcb", "pcba", "eda", "gerber", "excellon", "macrofab",
+    "pcbway", "fumax", "jlcpcb", "bom", "xyrs", "pick-and-place", "fabrication", "assembly", "manufacturing",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -30,6 +29,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
     "Topic :: Utilities",
 ]

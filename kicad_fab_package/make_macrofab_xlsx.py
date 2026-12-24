@@ -35,7 +35,7 @@ Rows, in natural designator order (C1, C2, ..., C10):
   - one per schematic symbol whose footprint is on the board;
   - Populate 1: in the BOM (not DNP, not excluded from the BOM);
   - Populate 0: DNP or excluded from the BOM (test points, programming-header footprints, the DNP parts). kicad-cli
-    10.0.7 drops excluded-from-BOM symbols from every BOM export (--include-excluded-from-bom has no effect). DNP
+    leaves excluded-from-BOM symbols out of the BOM export (KiCad 9 too, unless given --include-excluded-from-bom). DNP
     alone does not drop a symbol: a DNP symbol that is in the BOM is exported with its DNP column set (--exclude-dnp
     drops it). Give every DNP part Exclude from BOM too, so every Populate 0 row comes from the kicadxml netlist. The
     script stops (exit 1) on a DNP part that is still in the BOM, because the grouped csv and kicad-fab-export's
@@ -186,13 +186,12 @@ def shell_quote(arg):
 
 def board_footprints(path):
     """Every footprint of a .kicad_pcb: ref, lib id, layer, Value, MPN, Manufacturer, attribute tokens."""
-    text = sexp.read_text(path)
-    # top-level footprints only (one tab deep, as KiCad writes them); parsing every zone fill would take far longer
-    nodes = [sexp.parse_span(text, m.start() + 1)[0] for m in re.finditer(r'^\t\(footprint ', text, re.M)]
-    if not nodes:
-        nodes = [it['node'] for it in sexp.parse_top(text) if it['head'] == 'footprint']
+    text = sexp.mend(sexp.read_text(path))
     out = []
-    for n in nodes:
+    for head, start, _ in sexp.top_spans(text):     # parsing every zone fill would take far longer
+        if head != 'footprint':
+            continue
+        n = sexp.parse_span(text, start)[0]
         props = {}
         for p in sexp.getall(n, 'property'):
             if len(p) > 2 and not isinstance(p[2], list):
@@ -338,7 +337,7 @@ def build_rows(bom_rows, comps, net_dups, fps, baseline_label=None, non_part_ref
                           'Exclude from BOM as well, like the other DNP parts (the grouped csv and kicad-fab-export '
                           'expect DNP parts outside the BOM)' % ref)
         if r.get('ExclBOM', '').strip():
-            errors.append('%s: excluded from the BOM, yet the BOM export lists it (kicad-cli 10.0.7 drops such '
+            errors.append('%s: excluded from the BOM, yet the BOM export lists it (kicad-cli drops such '
                           'symbols: a kicad-cli change?)' % ref)
 
     rows = {}
@@ -711,7 +710,7 @@ def checks_md(name, rev_label, cli_version, cmds, rows, res, h, expect_lines, ba
     L += ['```'] + cmds + ['```', '']
     L += ['## Row rules', '',
           '- One row per schematic symbol whose footprint is on the board, natural designator order.',
-          '- Populate 1: in the BOM. Populate 0: DNP or excluded from the BOM. kicad-cli 10.0.7 drops '
+          '- Populate 1: in the BOM. Populate 0: DNP or excluded from the BOM. kicad-cli drops '
           'excluded-from-BOM symbols from its BOM exports; a DNP symbol still in the BOM would be exported with DNP '
           'set (kicad-macrofab-bom stops on one). Every DNP part here is also excluded from the BOM, so the '
           'Populate 0 rows come from the kicadxml netlist. DNP rows keep their MPN.',

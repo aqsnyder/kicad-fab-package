@@ -1,8 +1,8 @@
 # kicad-fab-package documentation
 
-kicad-fab-package turns one git commit of a KiCad 10 project into the files an assembly house needs, checks them
-against each other and against the design, and packs the upload for [MacroFab](https://macrofab.com), or the
-order files for PCBWay, Fumax or JLCPCB ([fab profiles](fabs.md)).
+kicad-fab-package turns one git commit of a KiCad 9, 10 or 11 project into the files an assembly house needs, checks
+them against each other and against the design, and packs the upload for [MacroFab](https://macrofab.com), or the order
+files for PCBWay, Fumax or JLCPCB ([fab profiles](fabs.md)).
 
 | Command | What it does | Page |
 |---|---|---|
@@ -47,14 +47,21 @@ repositories:
 Outputs are trimmed where marked (`...`) and local paths are shortened to `~/boards/...` with forward slashes. Commit
 hashes and file sizes are the real ones from that run.
 
-The [fab profiles](fabs.md) page is the exception: its examples come from a public board repository, with
-KiCad 10.0.9 on Linux, as that page says.
+The exceptions:
+
+- the examples of the [fab profiles](fabs.md) page come from a public board repository, with KiCad 10.0.9 on Linux, as
+  that page says;
+- the message about [a project saved by a newer KiCad](troubleshooting.md#a-project-saved-by-a-newer-kicad) comes from
+  KiCad 9.0.9;
+- the warning about [a kicad-cli older than KiCad 9](troubleshooting.md#a-kicad-cli-older-than-kicad-9) shows the form
+  of the message; no such version was run;
+- the version line of `python -m kicad_fab_package` is that of the current version.
 
 ## The short version
 
 ```bash
 pip install git+https://github.com/aqsnyder/kicad-fab-package
-cd my-board-repo                                   # one KiCad 10 project, committed
+cd my-board-repo                                   # one KiCad project, committed
 kicad-macrofab-bom HEAD --out ../fab/v1.0/bom      # BOM xlsx (+ csvs, checks report)
 kicad-fab-export   HEAD --out ../fab/v1.0          # everything else + the upload zip
 ```

@@ -19,14 +19,20 @@ DEST            empty or new directory; the project lands in DEST/<project-dir>/
 --library-paths the folders of the library to copy (default: the whole library)
 --require-dru   fail unless the copy has <project>.kicad_dru (default: the design-rules file is optional)
 --full          copy every tracked file of the project directory (default: only what KiCad reads for DRC, ERC,
-                refill and exports: every .kicad_sch, .kicad_pro, .kicad_dru, .kicad_pcb, the lib tables, Templates/)
+                refill and exports: the .kicad_pro, .kicad_dru, .kicad_pcb, the lib tables and Templates/ of the
+                folder, and the schematic and drawing sheets, .kicad_sch and .kicad_wks, of the folder and its
+                subfolders)
+
+A drawing sheet that the .kicad_pro names outside the project folder is copied too when this repository has it.
 
 The copy is checked: the .kicad_pro, the .kicad_pcb and the .kicad_sch (same basename) must exist, and every sheet
-reachable from the root sheet (Sheetfile properties, recursively) must be present.
+reachable from the root sheet (Sheetfile properties, recursively) must be present. A drawing sheet that is missing is
+a warning: KiCad uses its default sheet then.
 """
 import argparse
 import datetime
 import io
+import json
 import os
 import posixpath
 import re
@@ -148,10 +154,11 @@ def project_paths(names, project_dir, full):
     pre = project_dir.rstrip('/') + '/' if project_dir else ''
     out = []
     for p in names:
-        if not p.startswith(pre):
+        if not p or not p.startswith(pre):
             continue
         rel = p[len(pre):]
-        if full or ('/' not in rel and PROJECT_FILE_RE.search(rel)) or rel.startswith('Templates/'):
+        if full or ('/' not in rel and PROJECT_FILE_RE.search(rel)) or rel.startswith('Templates/') or \
+                rel.endswith(('.kicad_sch', '.kicad_wks')):
             if rel.endswith('.kicad_prl'):
                 continue
             out.append(p)
@@ -193,6 +200,23 @@ def gitlink(repo, rev, path):
     return m.group(1) if m else None
 
 
+def copy_tracked(repo, sha, specs, dest):
+    """Copy the files of specs (repo-relative paths that have files at commit sha; None: in the index, copied from the
+    working tree) to the same place in the copy; returns how many."""
+    if not specs:
+        return 0
+    if sha:
+        return extract_tar(git(repo, 'archive', '--format=tar', sha, '--', *specs, binary=True), dest)
+    n = 0
+    for rel in filter(None, git(repo, 'ls-files', '-z', '--', *specs).split('\0')):
+        src, dst = os.path.join(repo, *rel.split('/')), os.path.join(dest, *rel.split('/'))
+        if os.path.isfile(src):
+            os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
+            shutil.copyfile(_long(src), _long(dst))
+            n += 1
+    return n
+
+
 def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None, folder=False):
     """Extract the library submodule <project_dir>/<library_dir> at commit sha into the copy; returns a status.
     folder=True: the library is a folder of this repository (repo), taken at this repository's commit sha (None: from
@@ -210,18 +234,7 @@ def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None
         # a folder the library does not have (yet) adds nothing; git archive would fail on it
         specs = tracked(repo, sha, ['%s/%s' % (path, p.replace('\\', '/').strip('/')) for p in paths] or [path])
         where = sha[:9] if sha else 'working tree'
-        if not specs:
-            n = 0
-        elif sha:
-            n = extract_tar(git(repo, 'archive', '--format=tar', sha, '--', *specs, binary=True), dest)
-        else:
-            n = 0
-            for rel in git(repo, 'ls-files', '--', *specs).splitlines():
-                src, dst = os.path.join(repo, *rel.split('/')), os.path.join(dest, *rel.split('/'))
-                if os.path.isfile(src):
-                    os.makedirs(_long(os.path.dirname(dst)), exist_ok=True)
-                    shutil.copyfile(_long(src), _long(dst))
-                    n += 1
+        n = copy_tracked(repo, sha, specs, dest)
         return f'library: {n} files of {library_dir} (folder of this repository, {where}) ' \
                f'({", ".join(paths) if paths else "whole tree"})'
     lib = os.path.join(repo, project_dir, *library_dir.split('/'))
@@ -240,8 +253,46 @@ def add_library(repo, project_dir, sha, dest, mode, library_dir=None, paths=None
     return f'library: {n} files of {library_dir} {sha[:9]} ({", ".join(paths) if paths else "whole tree"})'
 
 
+def drawing_sheets(proj, name):
+    """The drawing sheets <name>.kicad_pro names for the schematic and the board: {the name there: its path from the
+    project folder, or None when it is an absolute path or uses another variable than KIPRJMOD}. KiCad's default
+    sheet (''), its name for no sheet at all (empty.kicad_wks) and a sheet embedded in the design are not files."""
+    try:
+        with open(os.path.join(proj, name + '.kicad_pro'), encoding='utf-8') as f:
+            pro = json.load(f)
+        names = [pro.get(k, {}).get('page_layout_descr_file') for k in ('schematic', 'pcbnew')]
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    for n in names:
+        if n and n != 'empty.kicad_wks' and not n.startswith('kicad-embed:'):
+            p = re.sub(r'^\$[{(]KIPRJMOD[)}]/', '', n.replace('\\', '/'))
+            out[n] = None if re.match(r'/|[A-Za-z]:|\$', p) else p
+    return out
+
+
+def missing_drawing_sheets(proj, name):
+    """The drawing sheets the project names that are not in the copy."""
+    return [n for n, p in drawing_sheets(proj, name).items() if not p or not os.path.isfile(os.path.join(proj, p))]
+
+
+def add_drawing_sheets(repo, project_dir, sha, dest, name):
+    """Copy the drawing sheets the project names outside its folder, when they are files of this repository at commit
+    sha (None: from the working tree); returns the names of those still missing."""
+    proj = os.path.join(dest, project_dir)
+    for p in drawing_sheets(proj, name).values():
+        if p and not os.path.isfile(os.path.join(proj, p)):
+            try:
+                path = library_path(project_dir, p)
+            except ProjectError:       # outside the repository
+                continue
+            copy_tracked(repo, sha, tracked(repo, sha, [path]), dest)
+    return missing_drawing_sheets(proj, name)
+
+
 def sheet_closure(proj_dir, root_sch):
-    """Every .kicad_sch reachable from root_sch; returns (found, missing)."""
+    """Every .kicad_sch reachable from root_sch; returns (found, missing). Like KiCad, a sheet's file name is relative
+    to the folder of the sheet that names it."""
     seen, missing, todo = set(), set(), [root_sch]
     while todo:
         f = todo.pop()
@@ -255,7 +306,7 @@ def sheet_closure(proj_dir, root_sch):
         with open(p, encoding='utf-8') as fh:
             t = fh.read()
         for m in re.finditer(r'\(property "Sheetfile" "([^"]+)"', t):
-            todo.append(m.group(1).replace('\\', '/'))
+            todo.append(posixpath.normpath(posixpath.join(posixpath.dirname(f), m.group(1).replace('\\', '/'))))
     return sorted(seen), sorted(missing)
 
 
@@ -288,7 +339,7 @@ def build(dest, repo='.', rev=None, worktree=False, project_dir=None, library='a
     info = {'dest': dest, 'project_dir': project_dir}
     lib_path = library_path(project_dir, library_dir) if library_dir else None
     if worktree:
-        names = git(repo, 'ls-files', '--', *_pathspec(project_dir)).splitlines()
+        names = git(repo, 'ls-files', '-z', '--', *_pathspec(project_dir)).split('\0')
         paths = project_paths(names, project_dir, full)
         for p in paths:
             src = os.path.join(repo, p)
@@ -300,7 +351,7 @@ def build(dest, repo='.', rev=None, worktree=False, project_dir=None, library='a
         info['source'] = 'working tree of ' + repo
         lib_sha = gitlink(repo, None, lib_path) if lib_path else None
     else:
-        names = git(repo, 'ls-tree', '-r', '--name-only', sha, '--', *_pathspec(project_dir)).splitlines()
+        names = git(repo, 'ls-tree', '-r', '-z', '--name-only', sha, '--', *_pathspec(project_dir)).split('\0')
         paths = project_paths(names, project_dir, full)
         data = git(repo, 'archive', '--format=tar', sha, '--', *paths, binary=True)
         extract_tar(data, dest)
@@ -315,13 +366,14 @@ def build(dest, repo='.', rev=None, worktree=False, project_dir=None, library='a
     name, sheets = check_project(dest, project_dir, require_dru=require_dru)
     info['name'] = name
     info['sheets'] = sheets
+    info['missing_drawing_sheets'] = add_drawing_sheets(repo, project_dir, sha, dest, name)
     info['board'] = os.path.join(dest, project_dir, name + '.kicad_pcb')
     return info
 
 
 def kicad_cli(path=None, check_version=True):
     """path, else KICAD_CLI, else kicad-cli in the newest standard KiCad install, else on PATH. With check_version,
-    a kicad-cli older than KiCad 10 gets a warning on stderr (config.warn_if_old_kicad)."""
+    a kicad-cli older than KiCad 9 gets a warning on stderr (config.warn_if_old_kicad)."""
     p = config.find_kicad_cli(path)
     if not p:
         raise ProjectError('kicad-cli not found in the standard install folders or on PATH (use --kicad-cli or '
@@ -334,11 +386,14 @@ def kicad_cli(path=None, check_version=True):
 
 
 def run_drc(cli, board, out_json, refill=False, save=False, parity=True):
-    """kicad-cli pcb drc with --all-track-errors --severity-all (+ --schematic-parity, --refill-zones, --save-board)."""
+    """kicad-cli pcb drc with --all-track-errors --severity-all (+ --schematic-parity, --refill-zones, --save-board;
+    the last two need KiCad 10)."""
     cmd = [cli, 'pcb', 'drc', '--format', 'json', '-o', out_json, '--all-track-errors', '--severity-all']
     if parity:
         cmd.append('--schematic-parity')
     if refill:
+        if config.kicad_cli_version(cli)[1] == 9:
+            raise ProjectError('--refill-zones needs KiCad 10 or newer: %s is KiCad 9' % cli)
         cmd.append('--refill-zones')
     if save:
         if not refill:
@@ -392,10 +447,14 @@ def main(argv=None):
     except (ProjectError, config.ConfigError) as e:
         print('ERROR:', e)
         return 2
-    nsch = len([f for f in os.listdir(os.path.join(a.dest, info['project_dir'])) if f.endswith('.kicad_sch')])
+    nsch = sum(f.endswith('.kicad_sch') for _, _, files in os.walk(os.path.join(a.dest, info['project_dir']))
+               for f in files)
     print(f"{info['source']}: {info['files']} files, {nsch} .kicad_sch ({len(info['sheets'])} in the hierarchy of "
           f"{info['name']}.kicad_sch, all present)")
     print(info['library'])
+    for n in info['missing_drawing_sheets']:
+        print('WARNING: the drawing sheet %s, which the project names, is not in the copy: KiCad uses its default '
+              'sheet where it cannot find it' % n)
     print('board:', config.show_path(info['board']))
     return 0
 

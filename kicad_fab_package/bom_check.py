@@ -19,10 +19,11 @@ The grouped command is
     -o <csv> <project>.kicad_sch
 Field names are case-sensitive (a schematic using 'Tempco' gets an empty TempCo column). kicad-macrofab-bom writes
 the same file with the same command.
-kicad-cli 10.0.7 drops excluded-from-BOM symbols from every BOM export (--include-excluded-from-bom has no effect). DNP
-alone does not drop a symbol: a DNP symbol still in the BOM is exported with its DNP column set (--exclude-dnp drops
-it). Parts that are excluded from the BOM (test points, programming headers, DNP parts that are also excluded) are
-therefore in neither csv; the MacroFab xlsx adds them as Populate 0 rows.
+kicad-cli leaves excluded-from-BOM symbols out of the BOM export (KiCad 10 and 11 always, KiCad 9 unless it is given
+--include-excluded-from-bom, which these tools do not pass). DNP alone does not drop a symbol: a DNP symbol still in
+the BOM is exported with its DNP column set (--exclude-dnp drops it). Parts that are excluded from the BOM (test
+points, programming headers, DNP parts that are also excluded) are therefore in neither csv; the MacroFab xlsx adds
+them as Populate 0 rows.
 The comparison ignores CR (a working copy may be CRLF, the blobs LF). Exit 0 identical, 1 different, 2 error.
 """
 import argparse

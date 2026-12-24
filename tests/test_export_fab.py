@@ -3,6 +3,7 @@ import collections
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -11,8 +12,10 @@ import zipfile
 from contextlib import redirect_stdout
 from unittest import mock
 
+from kicad_fab_package import board_reader, config, kproject
 from kicad_fab_package import export_fab as ef
 
+from ._board import K9, K10, K11, OUTLINE, board, footprint, pad, place
 from ._util import rmtree
 
 GERBER = '''G04 #@! TF.GenerationSoftware,KiCad,Pcbnew,10.0.7*
@@ -242,6 +245,45 @@ class GerberTest(TmpDirTest):
         self.assertEqual(len(lines) - len(kept), 1)
 
 
+class LineUpTest(TmpDirTest):
+    """Drill hits on the flashes of an outer copper layer, and the pads that have none at their hole."""
+
+    THT = '(pad "1" thru_hole %s (at 0 0 30) (size 1.1 1.8) %s (layers "*.Cu" "*.Mask") %s)'
+    BARE = '(remove_unused_layers yes) (keep_end_layers no)'
+
+    def text(self):
+        def part(ref, x, *rest):
+            return footprint(ref, place(K10, x, 20), self.THT % rest)
+        return board(K10, OUTLINE, part('Q1', 10, 'rect', '(drill 0.75 (offset 0 0.4))', ''),
+                     part('J1', 20, 'circle', '(drill 0.75)', self.BARE),
+                     part('J2', 30, 'roundrect', '(drill 0.75)', '(roundrect_rratio 0.25)'),
+                     '(via (at 40 20) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") %s)' % self.BARE)
+
+    @staticmethod
+    def layer(flashes, regions=()):
+        return {'flashes': [(x, y, 10, 'D') for x, y in flashes], 'regions': [(r, 'D') for r in regions]}
+
+    def test_a_hit_needs_its_flash(self):
+        hits = [(10.0, -20.0), (30.0, -20.0)]
+        # Q1's copper is 0.4 mm below its hole in the pad's frame, which is turned by 30 degrees
+        good = self.layer([(10.2, -20.34641), (30.0, -20.0)])
+        self.assertEqual(ef.hits_off_copper(hits, good, self.text()), ([], []))
+        self.assertEqual(ef.hits_off_copper(hits, self.layer([(10.0, -20.4), (30.1, -20.0)]), self.text()), (hits, []))
+
+    def test_a_removed_ring_is_no_miss(self):
+        hits = [(20.0, -20.0), (40.0, -20.0), (30.0, -20.0)]
+        self.assertEqual(ef.hits_off_copper(hits, self.layer([(30.0, -20.0)]), self.text()), ([], hits[:2]))
+        self.assertEqual(ef.hits_off_copper(hits, self.layer([]), self.text()), (hits[2:], hits[:2]))
+
+    def test_pads_are_regions_without_aperture_macros(self):
+        square = [(29.4, -20.9), (30.6, -20.9), (30.6, -19.1), (29.4, -19.1), (29.4, -20.9)]
+        hits = [(30.0, -20.0)]
+        self.assertEqual(ef.hits_off_copper(hits, self.layer([], [square]), self.text(), True), ([], []))
+        self.assertEqual(ef.hits_off_copper(hits, self.layer([], [square]), self.text()), (hits, []))   # a zone fill
+        beside = [(x + 1, y) for x, y in square]
+        self.assertEqual(ef.hits_off_copper(hits, self.layer([], [beside]), self.text(), True), (hits, []))
+
+
 class ExcellonTest(TmpDirTest):
     def test_parse(self):
         ex = ef.Excellon(write(os.path.join(self.tmp, 'a.drl'), EXCELLON))
@@ -315,6 +357,15 @@ class BoardTextTest(unittest.TestCase):
         self.assertFalse(v2['filled'])           # no token, setup has no (filling yes)
         self.assertFalse(v2['capped'])           # explicit no beats the setup default
         self.assertEqual(v2['kind'], 'blind')
+
+    def test_vias_of_kicad_9_and_11_boards(self):
+        # KiCad 9 has no filling and no capping, and KiCad 11 adds lists with drills and layers of their own
+        old = ef.board_vias_text(board(K9, '(via (at 1 2) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 0))'))
+        self.assertEqual([(v['drill'], v['filled'], v['capped']) for v in old], [(0.3, False, False)])
+        new = ef.board_vias_text(board(K11, '(via (at 1 2) (size 0.6) (drill 0.3) (backdrill (size 0.5) (layers "B.Cu" '
+                                            '"In1.Cu")) (layers "F.Cu" "B.Cu") (capping yes) (filling yes) (net ""))'))
+        self.assertEqual([(v['drill'], v['layers'], v['filled'], v['capped'], v['kind']) for v in new],
+                         [(0.3, '"F.Cu" "B.Cu"', True, True, '')])
 
 
 class PasteTest(unittest.TestCase):
@@ -651,6 +702,228 @@ class AssemblyPdfTest(TmpDirTest):
                          [('assembly PDF: pypdf missing, written as two files', 'warn', False),
                           ('assembly PDF: designators not checked (no PyMuPDF)', 'warn', False)])
         self.assertEqual(detail, 'two files (no pypdf)')
+
+
+    def test_scale_is_given_to_the_kicad_versions_that_have_it(self):
+        for major, given in ((9, False), (10, True), (11, True), (None, True)):
+            C = self.ctx({'F.Fab': [], 'B.Fab': []})
+            C.kicad_major, plot, calls = major, C.kcli, []
+            C.kcli = lambda *args: (calls.append(args), plot(*args))[1]
+            with mock.patch.dict(sys.modules, {'pypdf': None, 'pymupdf': None, 'fitz': None}):
+                ef.step_assembly_pdf(C)
+            self.assertEqual(['--scale' in args for args in calls], [given, given], major)
+            shutil.rmtree(os.path.join(self.tmp, 'assembly'))
+
+
+def footprint_facts(ref, x=10.0, y=20.0, dx=0.0, n_pads=2, models=(), **kw):
+    """A pcbnew_dump footprint record at (x, y) mm whose pad centre lies dx mm beside its origin."""
+    fp = {'ref': ref, 'value': '1k', 'fpid': 'Lib:FP', 'side': 'F', 'orientation': 0.0, 'pos_mm': [x, y],
+          'pad_box_mm': [x + dx - 1, y - 1, x + dx + 1, y + 1], 'pad_extent_local_mm': [dx - 1, dx + 1, -1, 1],
+          'kind': 'SMD', 'dnp': False, 'exclude_bom': False, 'exclude_pos': False, 'board_only': False,
+          'n_pads': n_pads, 'mpn': 'M', 'models': list(models), 'paste_pads': [], 'paste_graphics': []}
+    fp.update(kw)
+    return fp
+
+
+class StepsTest(TmpDirTest):
+    """Steps of the run on made-up board facts, with a stand-in for kicad-cli."""
+
+    def ctx(self, fps=(), **settings):
+        C = ef.Ctx(argparse.Namespace(ibom_pkg=None, step_with_dnp=False))
+        C.out = C.work = C.proj = self.tmp
+        for sub in ('fab', 'assembly', 'docs'):
+            os.makedirs(os.path.join(self.tmp, sub), exist_ok=True)
+        C.prefix, C.pname, C.board = 'b_v1', 'b', os.path.join(self.tmp, 'b.kicad_pcb')
+        C.origin, C.size_mil, C.env = (0.0, 50.0), (2000, 2000), {}
+        C.pcb, C.board_text = {'footprints': list(fps)}, ''
+        C.fp = {fp['ref']: fp for fp in fps}
+        C.comps = {r: {'value': '1k', 'footprint': 'Lib:FP', 'fields': {'MPN': 'M'}, 'dnp': False, 'exclude_bom': False,
+                       'exclude_board': False} for r in C.fp}
+        C.bom_refs, C.logos, C.props, C.revision = set(C.fp), [], {}, '1'
+        C.sha, C.subject, C.kicad_version, C.generator = 'abc', 'subject', 'KiCad', 'export_fab.py'
+        C.non_part_refs, C.non_part_libs, C.models_ok, C.models_status = ef.NON_PART_RE, ef.NON_PART_LIBS, False, ''
+        C.s = argparse.Namespace(pos_note_keeps='', library_dir=None, **settings)
+        C.kcli = lambda *args: self.kicad_cli(C, args)
+        return C
+
+    def kicad_cli(self, C, args):
+        out = args[args.index('-o') + 1]
+        if 'pos' in args:
+            write(out, 'Ref,Val,Package,PosX,PosY,Rot,Side\n' + ''.join('%s,1k,FP,%f,%f,%f,top\n' % (
+                fp['ref'], fp['pos_mm'][0], -fp['pos_mm'][1], fp['orientation']) for fp in C.pcb['footprints']))
+        elif 'odb' in args:
+            with zipfile.ZipFile(out, 'w') as z:
+                z.writestr('steps/pcb/layers/comp_+_top/components', 'UNITS=MM\n' + self.odb_records)
+                z.writestr('steps/pcb/layers/filling/features', '')
+        elif 'step' in args:
+            write(out, ''.join("#%d = NEXT_ASSEMBLY_USAGE_OCCURRENCE('%d','%s','',#5,#6,$);\n" % (i, i, ref)
+                               for i, ref in enumerate(self.step_refs)))
+        return ''
+
+    def named(self, C, start):
+        found = [c for c in C.checks if c['name'].startswith(start)]
+        self.assertEqual(len(found), 1, [c['name'] for c in C.checks])
+        return found[0]
+
+    def test_position_check_with_parts_and_without(self):
+        name = 'XYRS vs KiCad pos: same frame on the '
+        C = self.ctx([footprint_facts('R1'), footprint_facts('J1', dx=3.0)])
+        ef.step_placement(C)
+        c = self.named(C, name)
+        self.assertEqual((c['ok'], c['detail']), (True, ''))
+        self.assertIn(name + '1 part whose', c['name'])
+        # an empty board, and one whose only part has its origin at pin 1: nothing to compare is not an error
+        for fps in ([], [footprint_facts('J1', dx=3.0)]):
+            C = self.ctx(fps)
+            ef.step_placement(C)
+            c = self.named(C, name)
+            self.assertEqual((c['ok'], c['detail']), (True, 'no such part: nothing to compare'))
+            self.assertIn(name + '0 parts whose', c['name'])
+        # a position file in another frame still fails
+        C = self.ctx([footprint_facts('R1')])
+        kcli = C.kcli
+        C.kcli = lambda *args: (kcli(*args), write(args[args.index('-o') + 1],
+                                                   'Ref,Val,Package,PosX,PosY,Rot,Side\nR1,1k,FP,11,-20,0,top\n'))
+        ef.step_placement(C)
+        self.assertFalse(self.named(C, name)['ok'])
+
+    def test_odb_lists_every_footprint_with_pads(self):
+        fps = [footprint_facts('R1'), footprint_facts('R2', dnp=True), footprint_facts('H1', exclude_pos=True),
+               footprint_facts('G1', n_pads=0)]
+        for records, ok in (('CMP 0\nCMP 1\nCMP 2\n', True), ('CMP 0\nCMP 1\n', False)):
+            self.odb_records = records
+            C = self.ctx(fps)
+            ef.step_odb(C)
+            self.assertEqual(self.named(C, 'ODB++: components = footprints with pads (3)')['ok'], ok)
+
+    def test_step_models_of_every_kicad_version_and_extruded_bodies(self):
+        lib = os.path.join(self.tmp, 'lib')
+        os.makedirs(lib)
+        write(os.path.join(lib, 'a.step'), 'x')
+        self.step_refs = ['R1', 'R2']
+        C = self.ctx([footprint_facts('R1', models=[{'file': '${KICAD6_3DMODEL_DIR}/a.step', 'show': True}]),
+                      footprint_facts('R2', models=[{'file': None, 'show': True}]),
+                      footprint_facts('R3', models=[{'file': '${KICAD9_3DMODEL_DIR}/none.step', 'show': True}])])
+        C.env = {name: lib for name in config.MODEL_DIR_NAMES}
+        self.assertIn('KICAD6_3DMODEL_DIR', C.env)
+        with mock.patch.object(ef, 'step_xy_extent', return_value=(0, 50.8, 0, 50.8)):
+            self.assertIn('3 model entries, 1 unresolved', ef.step_step(C))
+        self.assertTrue(self.named(C, 'STEP: components in the file = parts with a resolved model (2)')['ok'])
+        c = self.named(C, 'STEP: every placed part with a model entry gets a model')
+        self.assertEqual((c['ok'], c['detail']), (False, 'R3'))
+        self.assertEqual(C.models['fitted_parts_without_model'], [])
+
+    def test_a_model_path_of_a_kicad_that_is_gone(self):
+        write(os.path.join(self.tmp, 'a.step'), 'x')
+        env = {'KICAD10_3DMODEL_DIR': '/gone', 'KISYS3DMOD': '/gone', 'KICAD_X_3DMODEL_DIR': '/gone',
+               'KICAD9_3DMODEL_DIR': self.tmp, 'KICAD11_3DMODEL_DIR': self.tmp}
+        # KiCad 11 looks in its own library then, KiCad 9 and 10 do not
+        for name, found in (('KICAD10_3DMODEL_DIR', (11,)), ('KISYS3DMOD', (11,)), ('KICAD_X_3DMODEL_DIR', ()),
+                            ('KICAD9_3DMODEL_DIR', (9, 10, 11))):
+            for major in config.KICAD_MAJORS:
+                self.assertEqual(ef.resolve_model('${%s}/a.step' % name, self.tmp, env, major) is not None,
+                                 major in found, (name, major))
+        self.assertIsNone(ef.resolve_model('${KICAD10_3DMODEL_DIR}/b.step', self.tmp, env, 11))
+
+    def test_a_vrml_model_counts_only_when_the_file_is_there(self):
+        # kicad-cli takes a.step for an entry that names a.wrl, but only next to an a.wrl
+        write(os.path.join(self.tmp, 'a.step'), 'x')
+        self.assertIsNone(ef.resolve_model('a.wrl', self.tmp, {}, 10))
+        write(os.path.join(self.tmp, 'a.wrl'), 'x')
+        self.assertEqual(ef.resolve_model('a.wrl', self.tmp, {}, 10), os.path.join(self.tmp, 'a.wrl'))
+
+    def test_models_embedded_in_the_board(self):
+        self.step_refs = ['J1']
+        C = self.ctx([footprint_facts(ref, models=[{'file': 'kicad-embed://' + name, 'show': True}])
+                      for ref, name in (('J1', 'Part (7).step'), ('J2', 'gone.step'))])
+        C.board_text = '(footprint "J" (embedded_files\n (file\n  (name "Part (7).step")\n  (type model)\n )\n))'
+        with mock.patch.object(ef, 'step_xy_extent', return_value=(0, 50.8, 0, 50.8)):
+            ef.step_step(C)
+        self.assertTrue(self.named(C, 'STEP: components in the file = parts with a resolved model (1)')['ok'])
+        c = self.named(C, 'STEP: every placed part with a model entry gets a model')
+        self.assertEqual((c['ok'], c['detail']), (False, 'J2'))
+
+    def test_ibom_is_left_out_on_kicad_11(self):
+        C = self.ctx()
+        C.a.ibom_pkg, C.kpy, C.kicad_major = self.tmp, None, 11
+        self.assertEqual(ef.step_ibom(C), 'skipped (KiCad 11 has no pcbnew module)')
+        c = self.named(C, 'iBOM: skipped, KiCad 11 cannot make it')
+        self.assertEqual((c['ok'], c['level']), (False, 'warn'))
+        self.assertIn('pcbnew', c['detail'])
+
+    def test_board_facts_come_from_the_file_without_pcbnew(self):
+        text = board(K11, OUTLINE, footprint('R1', place(K11, 30, 40), pad('rect', 0, 0, 0)))
+        C = self.ctx()
+        C.kpy = None
+        write(C.board, text)
+        detail = ef.step_pcbnew(C)
+        self.assertEqual((list(C.fp), C.origin, C.fp['R1']['pos_mm']), (['R1'], (5.0, 65.0), [30.0, 40.0]))
+        self.assertTrue(detail.endswith('1 footprints, 0 vias'), detail)
+        write(C.board, text.replace('Edge.Cuts', 'Dwgs.User'))
+        with self.assertRaises(ef.StepError):
+            ef.step_pcbnew(C)
+
+    def test_a_board_of_a_newer_kicad_is_named_as_such(self):
+        fake = types.ModuleType('pcbnew')
+        fake.LoadBoard, fake.Version = lambda path: None, lambda: '9.0.9'
+        with mock.patch.dict(sys.modules, {'pcbnew': fake}), self.assertRaises(SystemExit) as e:
+            ef.pcbnew_dump('b.kicad_pcb', os.path.join(self.tmp, 'dump.json'))
+        self.assertEqual(str(e.exception), 'KiCad 9.0.9 cannot open the board (was it saved by a newer KiCad?)')
+
+    def test_board_text_facts(self):
+        setup = '(aux_axis_origin 1 2) (pcbplotparams (usegerberattributes no) (outputdirectory ""))'
+        head = '(property "REVISION" "1.2") (property "NOTE" "a \\"b\\"")'
+        for version, warned in ((K9, 0), (K10, 0), (K11, 0), (K11 + 100, 1)):
+            C = self.ctx(name_template='{project}_v{revision}')
+            C.a.name, C.kpy = None, None
+            write(C.board, board(version, OUTLINE, setup=setup, head=head), newline='\r\n')
+            ef.step_board_facts(C)
+            self.assertEqual((C.prefix, C.props['NOTE']), ('b_v1.2', 'a "b"'))
+            self.assertEqual(C.plot_params['usegerberattributes'], 'no')
+            self.assertEqual([l[1] for l in C.copper], ['F.Cu', 'B.Cu'])
+            self.assertEqual(len([c for c in C.checks if 'newer than the newest' in c['name']]), warned, version)
+        self.assertEqual(board_reader.KNOWN_FORMAT, K11)
+
+    def test_scaled_custom_pads_are_named_on_kicad_11(self):
+        custom, rect = pad('custom', 0, 0, 0), pad('rect', 0, 0, 0)
+        text = board(K11, OUTLINE, footprint('U10', place(K11, 10, 20, 0, 2, 2), custom),
+                     footprint('U2', place(K11, 30, 20, 0, 1, 0.5), custom),
+                     footprint('U3', place(K11, 50, 20), custom),
+                     footprint('U4', place(K11, 70, 20, 0, 2, 2), rect), setup='(pcbplotparams (mode 1))')
+        for major, shown in ((11, 'U2 U10: KiCad 11.0.0 RC1'), (10, None)):
+            C = self.ctx(name_template='b')
+            C.a.name, C.kpy, C.kicad_major = None, None, major
+            write(C.board, text)
+            ef.step_board_facts(C)
+            found = [c for c in C.checks if 'compare the Gerbers with the board' in c['name']]
+            self.assertEqual(len(found), 1 if shown else 0)
+            if shown:
+                self.assertEqual((found[0]['level'], found[0]['ok']), ('warn', False))
+                self.assertIn('2 scaled footprints', found[0]['name'])
+                self.assertTrue(found[0]['detail'].startswith(shown), found[0]['detail'])
+
+    def test_a_missing_drawing_sheet_is_a_warning(self):
+        for sheet, ok in (('here.kicad_wks', True), ('../shared/s.kicad_wks', False)):
+            C = self.ctx(name_template='b')
+            C.a.name, C.kpy = None, None
+            write(C.board, board(K10, OUTLINE, setup='(pcbplotparams (mode 1))'))
+            write(os.path.join(self.tmp, 'here.kicad_wks'), 'x')
+            write(os.path.join(self.tmp, 'b.kicad_pro'), json.dumps({'pcbnew': {'page_layout_descr_file': sheet}}))
+            ef.step_board_facts(C)
+            c = self.named(C, 'project copy: every drawing sheet the project names is in it')
+            self.assertEqual((c['ok'], c['level'], sheet in c['detail']), (ok, 'warn', not ok))
+
+    @unittest.skipUnless(shutil.which('git'), 'git not installed')
+    def test_kicad_python_is_needed_below_kicad_11(self):
+        for major, needed in ((8, True), (9, True), (10, True), (None, True), (11, False)):
+            out = os.path.join(self.tmp, 'out%s' % major)
+            log = io.StringIO()
+            with mock.patch.object(config, 'kicad_cli_version', return_value=('x', major)), \
+                    mock.patch.object(kproject, 'kicad_cli', return_value='kicad-cli'), \
+                    mock.patch.object(config, 'find_kicad_python', return_value=None), redirect_stdout(log):
+                rc = ef.main(['HEAD', '--repo', self.tmp, '--out', out])       # the folder is no git repository
+            self.assertEqual(rc, 2)
+            self.assertEqual('KiCad python not found' in log.getvalue(), needed, log.getvalue())
 
 
 class ExpectKeysTest(unittest.TestCase):
