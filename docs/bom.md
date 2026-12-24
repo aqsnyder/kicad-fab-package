@@ -79,8 +79,8 @@ Rows of the demo's v1.1 xlsx, read back with openpyxl:
   [`non_part_libs`](configuration.md#non_part_libs)), board-only footprints without a symbol (logos), and symbols
   excluded from the board. `kicad-fab-export` leaves exactly the same parts out of the XYRS.
 
-**Give every DNP part "Exclude from bill of materials" too.** kicad-cli (10.0.7) drops excluded-from-BOM symbols
-from every BOM export, while a DNP symbol that is still in the BOM is exported with its DNP column set. The tool
+**Give every DNP part "Exclude from bill of materials" too.** kicad-cli leaves excluded-from-BOM symbols out
+of the BOM export, while a DNP symbol that is still in the BOM is exported with its DNP column set. The tool
 stops on such a part ([example](troubleshooting.md#dnp-but-still-in-the-bom)), because the grouped csv and the
 export's `Populate 1` check expect DNP parts outside the BOM.
 

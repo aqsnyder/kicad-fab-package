@@ -22,8 +22,14 @@ except ImportError:
     except ImportError:
         HAVE_TOML = False
 
-CLEAN_ENV = {k: '' for k in ('KICAD_CLI', 'KICAD_PYTHON', 'KICAD10_PYTHON', 'KICAD10_3DMODEL_DIR',
-                             config.CONFIG_ENV)}
+CLEAN_ENV = {k: '' for k in ['KICAD_CLI', 'KICAD_PYTHON', config.CONFIG_ENV] +
+             [name % n for n in config.KICAD_MAJORS for name in ('KICAD%d_PYTHON', 'KICAD%d_3DMODEL_DIR')]}
+
+
+def kicad(major):
+    """Every kicad-cli is KiCad major (None: its version is unknown)."""
+    return mock.patch.object(config, 'kicad_cli_version',
+                             return_value=('%d.0.1' % major, major) if major else (None, None))
 
 
 def parser(keys=tuple(config.FLAGS)):
@@ -167,10 +173,27 @@ class PrecedenceTest(TmpDirTest):
         args = parser().parse_args(['--config', p, '--library-dir', ''])
         self.assertIsNone(config.resolve(args, self.tmp).library_dir)
 
-    def test_kicad10_python_env_is_honoured(self):
-        with mock.patch.dict(os.environ, {'KICAD10_PYTHON': '/k10/python'}):
-            self.assertEqual(config.resolve(None, self.tmp).kicad_python, '/k10/python')
-            self.assertEqual(config.find_kicad_python(None), '/k10/python')
+    def test_versioned_variables_follow_the_kicad_cli_in_use(self):
+        env = {name % n: '/k%d/%s' % (n, what) for n in config.KICAD_MAJORS
+               for name, what in (('KICAD%d_PYTHON', 'python'), ('KICAD%d_3DMODEL_DIR', '3d'))}
+        with mock.patch.dict(os.environ, env):
+            for major, used in ((9, 9), (10, 10), (11, 11), (None, 11)):      # unknown version: the newest name
+                with kicad(major):
+                    s = config.resolve(None, self.tmp)
+                    self.assertEqual((s.kicad_python, s.kicad_3dmodel_dir), ('/k%d/python' % used, '/k%d/3d' % used))
+                    self.assertEqual(config.find_kicad_python(None, 'kicad-cli'), '/k%d/python' % used)
+                    self.assertEqual(config.find_kicad_3dmodel_dir(None, 'kicad-cli'), '/k%d/3d' % used)
+            with mock.patch.dict(os.environ, {'KICAD_PYTHON': '/any/python'}), kicad(9):
+                self.assertEqual(config.resolve(None, self.tmp).kicad_python, '/any/python')
+
+    def test_a_variable_of_another_kicad_version_is_not_used(self):
+        with mock.patch.dict(os.environ, {'KICAD10_PYTHON': '/k10/python', 'KICAD10_3DMODEL_DIR': '/k10/3d'}), kicad(9):
+            s = config.resolve(None, self.tmp)
+            self.assertEqual((s.kicad_python, s.kicad_3dmodel_dir), (None, None))
+
+    def test_no_version_is_asked_for_without_a_versioned_variable(self):
+        with mock.patch.object(config, 'kicad_cli_version', side_effect=AssertionError):
+            config.resolve(None, self.tmp)
 
     def test_overrides_win(self):
         p = self.write_json({'project_dir': 'cfg'})
@@ -200,12 +223,13 @@ class DetectionTest(TmpDirTest):
         self.assertEqual(config.find_kicad_cli('/x/kicad-cli'), '/x/kicad-cli')
         self.assertEqual(config.find_kicad_python('/x/python'), '/x/python')
         self.assertEqual(config.find_kicad_3dmodel_dir('/x/3d'), '/x/3d')
-        with mock.patch.dict(os.environ, {'KICAD10_3DMODEL_DIR': '/env/3d'}):
-            self.assertEqual(config.find_kicad_3dmodel_dir(None), '/env/3d')
+        for major in config.KICAD_MAJORS:
+            with mock.patch.dict(os.environ, {'KICAD%d_3DMODEL_DIR' % major: '/env/3d'}):
+                self.assertEqual(config.find_kicad_3dmodel_dir(None), '/env/3d')
 
     @unittest.skipUnless(os.name == 'nt', 'Windows install layout')
     def test_windows_newest_install_first(self):
-        for v in ('9.0', '10.0', '8.0'):
+        for v in ('9.0', '11.0', '10.0', '8.0'):
             self.touch('KiCad', v, 'bin', 'kicad-cli.exe')
             self.touch('KiCad', v, 'bin', 'python.exe')
             os.makedirs(os.path.join(self.tmp, 'KiCad', v, 'share', 'kicad', '3dmodels'))
@@ -213,11 +237,21 @@ class DetectionTest(TmpDirTest):
                'PATH': ''}
         with mock.patch.dict(os.environ, env):
             root = self.tmp.replace('\\', '/')
-            self.assertEqual(config.windows_kicad_bins()[0], root + '/KiCad/10.0/bin')
+            self.assertEqual(config.windows_kicad_bins()[0], root + '/KiCad/11.0/bin')
             cli = config.find_kicad_cli()
-            self.assertEqual(cli, root + '/KiCad/10.0/bin/kicad-cli.exe')
-            self.assertEqual(config.find_kicad_python(None, cli), root + '/KiCad/10.0/bin/python.exe')
-            self.assertEqual(config.find_kicad_3dmodel_dir(None, cli), root + '/KiCad/10.0/share/kicad/3dmodels')
+            self.assertEqual(cli, root + '/KiCad/11.0/bin/kicad-cli.exe')
+            for v in ('11.0', '10.0', '9.0'):
+                cli = '%s/KiCad/%s/bin/kicad-cli.exe' % (root, v)
+                self.assertEqual(config.find_kicad_python(None, cli), '%s/KiCad/%s/bin/python.exe' % (root, v))
+                self.assertEqual(config.find_kicad_3dmodel_dir(None, cli),
+                                 '%s/KiCad/%s/share/kicad/3dmodels' % (root, v))
+
+    def test_installs_of_the_same_major_version_come_first(self):
+        bins = ['C:/Program Files/KiCad/%s/bin' % v for v in ('11.0', '10.0', '9.0')]
+        with mock.patch.object(config, 'windows_kicad_bins', return_value=bins):
+            for major, order in ((11, (0, 1, 2)), (10, (1, 0, 2)), (9, (2, 0, 1)), (None, (0, 1, 2))):
+                with kicad(major):
+                    self.assertEqual(config._bins_for('kicad-cli'), [bins[i] for i in order])
 
     @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', 'Linux install layout')
     def test_linux_layout_next_to_cli(self):
@@ -241,15 +275,17 @@ class DetectionTest(TmpDirTest):
             self.assertEqual(config.find_kicad_cli(), os.path.join(self.tmp, 'missing'))   # never auto-detected
 
     def test_old_kicad_cli_warns_once(self):
-        cli = self.touch('k9', 'bin', 'kicad-cli.exe')
+        cli = self.touch('k8', 'bin', 'kicad-cli.exe')
         err = io.StringIO()
-        with mock.patch.object(config, 'kicad_cli_version', return_value=('9.0.8', 9)):
-            self.assertEqual(config.warn_if_old_kicad(cli, err), 9)
+        with mock.patch.object(config, 'kicad_cli_version', return_value=('8.0.9', 8)):
+            self.assertEqual(config.warn_if_old_kicad(cli, err), 8)
             config.warn_if_old_kicad(cli, err)
         self.assertEqual(err.getvalue().count('WARNING'), 1)
-        self.assertIn('is KiCad 9.0.8', err.getvalue())
-        with mock.patch.object(config, 'kicad_cli_version', return_value=('10.0.7', 10)):
-            self.assertEqual(config.warn_if_old_kicad(cli + '.new', err), 10)
+        self.assertIn('is KiCad 8.0.9', err.getvalue())
+        self.assertIn('KiCad 9, 10 and 11', err.getvalue())
+        for major in config.KICAD_MAJORS:
+            with kicad(major):
+                self.assertEqual(config.warn_if_old_kicad('%s.%d' % (cli, major), err), major)
         self.assertEqual(err.getvalue().count('WARNING'), 1)
 
     def test_kproject_kicad_cli_checks_the_version(self):

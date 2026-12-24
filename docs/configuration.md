@@ -5,8 +5,9 @@ needs no configuration at all. When it does, a setting can come from four places
 wins:
 
 1. the command-line flag;
-2. an environment variable (only the three KiCad paths have one: `KICAD_CLI`, `KICAD_PYTHON` / `KICAD10_PYTHON`,
-   `KICAD10_3DMODEL_DIR`);
+2. an environment variable (only the three KiCad paths have one: `KICAD_CLI`, `KICAD_PYTHON` / `KICAD<N>_PYTHON`,
+   `KICAD<N>_3DMODEL_DIR`, where `<N>` is the major version of the `kicad-cli` in use: `KICAD9_3DMODEL_DIR` with
+   KiCad 9);
 3. the config file;
 4. the built-in default (for the KiCad paths: [auto-detection](cli.md#environment-variables)).
 
@@ -93,8 +94,8 @@ ERROR: ~/boards/bad3.toml: name_template '{board}_rev{revision}': only {project}
 | [`generator_prefix`](#generator_prefix) | str | `""` | `--generator-prefix` |  | kicad-fab-export, kicad-macrofab-bom |
 | [`require_dru`](#require_dru) | bool | `false` | `--require-dru`, `--no-require-dru` |  | kicad-fab-export, kicad-macrofab-bom, kicad-bom-check, kicad-project-copy |
 | [`kicad_cli`](#kicad_cli) | path | auto-detected | `--kicad-cli` | `KICAD_CLI` | kicad-fab-export, kicad-macrofab-bom, kicad-bom-check |
-| [`kicad_python`](#kicad_python) | path | auto-detected | `--kicad-python` | `KICAD_PYTHON`, `KICAD10_PYTHON` | kicad-fab-export |
-| [`kicad_3dmodel_dir`](#kicad_3dmodel_dir) | path | auto-detected | `--kicad-3dmodel-dir` | `KICAD10_3DMODEL_DIR` | kicad-fab-export |
+| [`kicad_python`](#kicad_python) | path | auto-detected | `--kicad-python` | `KICAD_PYTHON`, `KICAD<N>_PYTHON` | kicad-fab-export |
+| [`kicad_3dmodel_dir`](#kicad_3dmodel_dir) | path | auto-detected | `--kicad-3dmodel-dir` | `KICAD<N>_3DMODEL_DIR` | kicad-fab-export |
 | [`ibom_pkg`](#ibom_pkg) | path | none (no iBOM) | `--ibom-pkg` |  | kicad-fab-export |
 | [`bom_csv`](#bom_csv) | str | none | `--csv` (kicad-bom-check) |  | kicad-bom-check |
 | [`baseline_paths`](#baseline_paths) | list | `[]` | `--baseline`, `--no-baseline` override it |  | kicad-macrofab-bom |
@@ -190,7 +191,7 @@ require_dru = true
 
 *path; default: auto-detected; environment `KICAD_CLI`.* The `kicad-cli` executable. When neither the flag, the
 variable nor the key is set, the newest standard install is used, then `kicad-cli` on `PATH`. A `kicad-cli` older
-than KiCad 10 gets a warning.
+than KiCad 9 gets a warning.
 
 ```toml
 kicad_cli = "/opt/kicad-10/bin/kicad-cli"
@@ -198,9 +199,10 @@ kicad_cli = "/opt/kicad-10/bin/kicad-cli"
 
 ### `kicad_python`
 
-*path; default: auto-detected; environment `KICAD_PYTHON` or `KICAD10_PYTHON`.* KiCad's bundled Python, the one that
-can `import pcbnew`. `kicad-fab-export` runs it as a subprocess for one board query and for the iBOM. Default: next to
-`kicad-cli`, then the standard install folders (and `/usr/bin/python3` on Linux).
+*path; default: auto-detected; environment `KICAD_PYTHON` or `KICAD<N>_PYTHON`.* The Python of KiCad 9 or 10, the one
+that can `import pcbnew`. `kicad-fab-export` runs it as a subprocess for one board query and for the iBOM. Default:
+next to `kicad-cli`, then the standard install folders (and `/usr/bin/python3` on Linux). KiCad 11 has no `pcbnew`
+module: there the board file is read without it and this setting is not used.
 
 ```toml
 kicad_python = "/opt/kicad-10/bin/python3"
@@ -208,8 +210,9 @@ kicad_python = "/opt/kicad-10/bin/python3"
 
 ### `kicad_3dmodel_dir`
 
-*path; default: auto-detected; environment `KICAD10_3DMODEL_DIR`.* KiCad's 3-D model library, passed to `kicad-cli`
-as `KICAD9_3DMODEL_DIR` and `KICAD10_3DMODEL_DIR` for the STEP export.
+*path; default: auto-detected; environment `KICAD<N>_3DMODEL_DIR`.* KiCad's 3-D model library, passed to `kicad-cli`
+for the STEP export. Boards keep the variable name of the KiCad version their footprints came from, so it is passed
+under each of them that is not set already: `KISYS3DMOD` and `KICAD6_3DMODEL_DIR` to `KICAD11_3DMODEL_DIR`.
 
 ```toml
 kicad_3dmodel_dir = "/usr/share/kicad/3dmodels"
@@ -219,7 +222,8 @@ kicad_3dmodel_dir = "/usr/share/kicad/3dmodels"
 
 *path; default: none.* An unpacked [InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom)
 package folder: the folder holding `InteractiveHtmlBom/generate_interactive_bom.py`. It is run with KiCad's Python.
-Without it the iBOM is skipped with a warning.
+Without it the iBOM is skipped with a warning. KiCad 11 has no `pcbnew` module, which InteractiveHtmlBom needs to read
+a KiCad board (checked with its 2.13.0), so there the iBOM is always skipped with a warning.
 
 ```toml
 ibom_pkg = "~/src/InteractiveHtmlBom"

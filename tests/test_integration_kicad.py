@@ -1,6 +1,7 @@
-"""End-to-end run on a real KiCad project. Skipped unless KiCad 10 (kicad-cli and its python), git and a project are
-available. The project is KiCad's own pic_programmer demo, or the folder named by KFP_TEST_KICAD_PROJECT (one
-.kicad_pro in it); it is committed into a scratch git repository first. Set KFP_SKIP_INTEGRATION=1 to skip."""
+"""End-to-end run on a real KiCad project. Skipped unless KiCad 9, 10 or 11 (kicad-cli, and on 9 and 10 its python),
+git and a project are available. The project is KiCad's own pic_programmer demo, or the folder named by
+KFP_TEST_KICAD_PROJECT (one .kicad_pro in it); it is committed into a scratch git repository first. Set
+KFP_SKIP_INTEGRATION=1 to skip."""
 import csv
 import io
 import json
@@ -12,8 +13,10 @@ import unittest
 import zipfile
 from contextlib import redirect_stdout
 
-from kicad_fab_package import bom_check, config, export_fab, make_macrofab_xlsx
+from kicad_fab_package import bom_check, config, export_fab, kproject, make_macrofab_xlsx
 
+from ._board import K9, OUTLINE, board, footprint, place
+from ._kicad import CLI, DEMOS, HAS_PCBNEW, KPY, missing, skip_reason
 from ._util import rmtree
 
 
@@ -21,35 +24,17 @@ def find_project():
     given = os.environ.get('KFP_TEST_KICAD_PROJECT')
     if given:
         return given if os.path.isdir(given) else None
-    models = config.find_kicad_3dmodel_dir(None, config.find_kicad_cli())
-    if not models:
-        return None
-    for demo in ('pic_programmer', 'interf_u', 'video'):
-        p = os.path.join(os.path.dirname(models), 'demos', demo)
+    for demo in ('pic_programmer', 'interf_u', 'video') if DEMOS else ():
+        p = os.path.join(DEMOS, demo)
         if os.path.isdir(p) and len([f for f in os.listdir(p) if f.endswith('.kicad_pro')]) == 1:
             return p
     return None
 
 
-def kicad_major(cli):
-    try:
-        out = subprocess.run([cli, 'version'], capture_output=True, text=True, timeout=60).stdout
-        return int(out.strip().split('.')[0])
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return 0
-
-
-CLI = config.find_kicad_cli()
-CLI = CLI if CLI and os.path.isfile(CLI) else None
-KPY = config.find_kicad_python(None, CLI) if CLI else None
-PROJECT = find_project() if CLI else None
-REASON = ('KFP_SKIP_INTEGRATION is set' if os.environ.get('KFP_SKIP_INTEGRATION') else
-          'openpyxl not installed' if make_macrofab_xlsx.openpyxl is None else
-          'git not found' if not shutil.which('git') else
-          'kicad-cli not found' if not CLI else
-          'KiCad python not found' if not (KPY and os.path.isfile(KPY)) else
-          'KiCad 10 or newer needed' if kicad_major(CLI) < 10 else
-          'no KiCad demo project found (set KFP_TEST_KICAD_PROJECT)' if not PROJECT else None)
+PROJECT = find_project()
+REASON = skip_reason(missing() or (
+    'openpyxl not installed' if make_macrofab_xlsx.openpyxl is None else
+    'no KiCad demo project found (set KFP_TEST_KICAD_PROJECT)' if not PROJECT else None))
 
 
 def git(cwd, *args):
@@ -77,9 +62,9 @@ class KiCadIntegrationTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as cls.bom_log:
             cls.bom_rc = make_macrofab_xlsx.main(['HEAD', '--out', cls.bom] + common)
         with redirect_stdout(io.StringIO()) as cls.fab_log:
-            cls.fab_rc = export_fab.main(['HEAD', '--out', cls.out, '--kicad-python', KPY,
-                                          '--fab', 'macrofab,pcbway,fumax,jlcpcb',
-                                          '--work', os.path.join(cls.tmp, 'work')] + common)
+            cls.fab_rc = export_fab.main(['HEAD', '--out', cls.out, '--fab', 'macrofab,pcbway,fumax,jlcpcb',
+                                          '--work', os.path.join(cls.tmp, 'work')] + common +
+                                         (['--kicad-python', KPY] if HAS_PCBNEW else []))
 
     @classmethod
     def tearDownClass(cls):
@@ -103,8 +88,8 @@ class KiCadIntegrationTest(unittest.TestCase):
         drill = {c['name']: c['ok'] for c in m['checks'] if c['name'].startswith('drill: ')}
         if not m['counts'].get('drill_filled'):           # no filled vias: passes unless require_filled_vias
             self.assertTrue(drill['drill: each filled via found exactly once in the PTH file'])
-            self.assertTrue(drill['drill: pcbnew sees the same filled vias (one filling/capping mode group = the '
-                                  'board-text set)'])
+            self.assertTrue(drill['drill: %s sees the same filled vias (one filling/capping mode group = the '
+                                  'board-text set)' % ('pcbnew' if HAS_PCBNEW else 'the board reader')])
 
     def test_fab_files(self):
         fab = os.path.join(self.out, 'fab')
@@ -192,6 +177,90 @@ class KiCadIntegrationTest(unittest.TestCase):
         with open(os.path.join(d, 'HEAD.grouped.csv'), 'rb') as a, \
                 open(os.path.join(self.bom, 'demo_v1_bom.csv'), 'rb') as b:
             self.assertEqual(a.read(), b.read())      # the BOM tool writes the same grouped csv
+
+
+@unittest.skipIf(REASON, REASON or '')
+class SmallDesignsTest(unittest.TestCase):
+    """Made-up designs that KiCad's kicad-cli opens."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='kfp_sd_')
+        self.addCleanup(rmtree, self.tmp)
+
+    def write(self, rel, text):
+        p = os.path.join(self.tmp, *rel.split('/'))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        return p
+
+    def cli(self, *args):
+        r = subprocess.run([CLI] + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_sheets_in_subfolders_and_a_shared_drawing_sheet(self):
+        def sheet(n, text, child=None):
+            uid = '00000000-0000-4000-8000-0000000000%02d'
+            size = '(effects (font (size 1.27 1.27)))'
+            return ('(kicad_sch (version 20250114) (generator "eeschema") (uuid "%s") (paper "A4") (lib_symbols)\n'
+                    '(text "%s" (exclude_from_sim no) (at 50 100 0) %s (uuid "%s"))\n%s\n'
+                    '(sheet_instances (path "/" (page "1"))))\n' % (
+                        uid % n, text, size, uid % (n + 10),
+                        '(sheet (at 50 50) (size 20 20) (stroke (width 0) (type solid)) (fill (color 0 0 0 0)) '
+                        '(uuid "%s")\n(property "Sheetname" "S%d" (at 50 49 0) %s)\n'
+                        '(property "Sheetfile" "%s" (at 50 71 0) %s))' % (uid % (n + 20), n, size, child, size)
+                        if child else ''))
+        self.write('repo/hw/b.kicad_pro', '{"schematic": {"page_layout_descr_file": "../shared/s.kicad_wks"}}')
+        self.write('repo/hw/b.kicad_pcb', board(K9, OUTLINE))
+        self.write('repo/hw/b.kicad_sch', sheet(1, 'ROOTTEXT', 'sch/a.kicad_sch'))
+        self.write('repo/hw/sch/a.kicad_sch', sheet(2, 'MIDDLETEXT', 'deep/c.kicad_sch'))     # beside its parent
+        self.write('repo/hw/sch/deep/c.kicad_sch', sheet(3, 'DEEPTEXT'))
+        self.write('repo/shared/s.kicad_wks', '(kicad_wks (version 20220228) (generator "pl_editor") (setup '
+                   '(textsize 1.5 1.5) (linewidth 0.15) (textlinewidth 0.15) (left_margin 10) (right_margin 10) '
+                   '(top_margin 10) (bottom_margin 10)) (tbtext "SHAREDSHEET" (name "") (pos 100 40)))')
+        repo = os.path.join(self.tmp, 'repo')
+        git(repo, '-c', 'init.defaultBranch=main', 'init', '-q')
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-qm', 'hierarchy')
+        info = kproject.build(os.path.join(self.tmp, 'copy'), repo, rev='HEAD')
+        self.assertEqual(info['sheets'], ['b.kicad_sch', 'sch/a.kicad_sch', 'sch/deep/c.kicad_sch'])
+        svg = os.path.join(self.tmp, 'svg')
+        self.cli('sch', 'export', 'svg', '-o', svg, info['board'][:-len('.kicad_pcb')] + '.kicad_sch')
+        pages = []
+        for name in sorted(os.listdir(svg)):
+            with open(os.path.join(svg, name), encoding='utf-8') as f:
+                pages.append(f.read())
+        self.assertEqual(len(pages), 3)
+        for text, n in (('ROOTTEXT', 1), ('MIDDLETEXT', 1), ('DEEPTEXT', 1), ('SHAREDSHEET', 3)):
+            self.assertEqual(sum(text in page for page in pages), n, text)
+
+    def test_plated_hits_sit_on_the_copper_kicad_plots(self):
+        ring, bare = '(remove_unused_layers no)', '(remove_unused_layers yes) (keep_end_layers no)'
+        pads = (('circle', '(drill 1)', ring), ('rect', '(drill 0.75 (offset 0 0.4))', ring),
+                ('oval', '(drill 0.75 (offset 0.2 0.1))', ring), ('circle', '(drill 1)', bare),
+                ('roundrect', '(drill 1)', ring + ' (roundrect_rratio 0.25) (chamfer_ratio 0.2) (chamfer top_left)'),
+                ('custom', '(drill 0.8)', ring + ' (options (clearance outline) (anchor circle)) (primitives (gr_poly '
+                 '(pts (xy 0 0) (xy 3 0.2) (xy 1.2 1.9)) (width 0.1) (fill yes)))'))
+        parts = [footprint('J%d' % i, place(K9, 10 + 10 * i, 20, 90 * i), '(pad "1" thru_hole %s (at 0 0 30) (size 1.6 '
+                           '2) %s (layers "*.Cu" "*.Mask") %s)' % p, attr='(attr through_hole)')
+                 for i, p in enumerate(pads)]
+        via = '(via (at %d 40) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") %s (net 0) (uuid ' \
+              '"00000000-0000-4000-8000-0000000000%d"))'
+        text = board(K9, OUTLINE, *parts, via % (20, '', 20), via % (30, bare, 30))
+        path = self.write('b.kicad_pcb', text)
+        out = os.path.join(self.tmp, 'out') + os.sep
+        self.cli('pcb', 'export', 'drill', '--excellon-separate-th', '-o', out, path)
+        hits = [xy for _, xy, _ in export_fab.Excellon(out + 'b-PTH.drl').hits()]
+        self.assertEqual(len(hits), 8)
+        for flags in ([], ['--disable-aperture-macros']):
+            for layer in ('F_Cu', 'B_Cu'):
+                self.cli('pcb', 'export', 'gerbers', '-l', layer.replace('_', '.'), '--no-x2', '--no-netlist',
+                         '--no-protel-ext', *flags, '-o', out, path)
+                copper = export_fab.gerber_objects(out + 'b-%s.gbr' % layer)
+                off, no_ring = export_fab.hits_off_copper(hits, copper, text, bool(flags))
+                self.assertEqual((off, sorted(no_ring)), ([], [(30.0, -40.0), (40.0, -20.0)]), (flags, layer))
+                moved = [(x + 0.01, y) for x, y in hits]                   # another frame
+                self.assertIn((10.01, -20.0), export_fab.hits_off_copper(moved, copper, text, bool(flags))[0])
 
 
 if __name__ == '__main__':

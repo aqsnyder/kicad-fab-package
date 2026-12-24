@@ -6,13 +6,52 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+### Added
+
+- KiCad 9 and KiCad 11 are supported beside KiCad 10 (tested with 9.0.9, 10.0.9 and 11.0.0 RC1). What the export writes
+  with KiCad 10 stays the same, apart from the entries below.
+- KiCad 11 has no `pcbnew` Python module. The new `board_reader.py` reads the outline, footprints, pads and vias from
+  the board file instead, for boards saved by KiCad 9, 10 or 11; KiCad 11 needs no `--kicad-python`. KiCad 9 and 10
+  still use `pcbnew`. With KiCad 11 the step and the checks that name `pcbnew` name the board reader.
+- With KiCad 11 the iBOM is left out with a warning that says why: InteractiveHtmlBom needs `pcbnew`.
+- With KiCad 11 a warning names the scaled footprints that have custom-shape pads. KiCad 11.0.0 RC1 applies the scale
+  twice to such pads in the Gerber and ODB++ files, so compare the Gerbers with the board.
+- `KICAD9_PYTHON`, `KICAD9_3DMODEL_DIR` and `KICAD11_3DMODEL_DIR`: the versioned variables follow the `kicad-cli` in
+  use. On Windows, KiCad's Python and the 3-D models are looked for first in the installs of the same version.
+- CI runs the tests in KiCad's own container images for 9, 10 and 11, and `KFP_REQUIRE_KICAD=1` makes the KiCad tests
+  fail where they would skip themselves.
+
 ### Fixed
 
+- The schematic and assembly PDFs show the project's own drawing sheet and not KiCad's default one. The project copy now
+  holds the `.kicad_wks` files of the project folder and its subfolders, and a sheet that the project names elsewhere in
+  the repository. A named sheet that is not in the copy is a warning.
+- A project with schematic sheets in subfolders can be exported: only the `.kicad_sch` files beside the `.kicad_pro`
+  were copied. Sheets with other than ASCII letters in their file name were left out too.
+- The check `drill/Gerber line-up` failed for pads whose copper is offset from the hole (such as KiCad's
+  `TO-92_HandSolder`), for pads and vias without a ring on an outer layer, and for boards plotted without aperture
+  macros.
+- A board with no placed part, or with none whose origin is its pad centre, no longer fails the check of the XYRS
+  against KiCad's position file.
+- 3-D models under another KiCad version's variable (`${KICAD6_3DMODEL_DIR}/...`) and models stored in the board file
+  (`kicad-embed://...`) were reported as missing although KiCad put them into the STEP file.
+- A `.wrl` model entry counts as found only when that file exists. KiCad takes the `.step` file of the same name, but
+  only next to the `.wrl` file, which KiCad's own model library no longer has.
+- The ODB++ check expected no component for a part excluded from the position files, but KiCad lists every footprint
+  with pads. It is now `ODB++: components = footprints with pads (N)`.
+- Boards saved by an early KiCad 9.0 can miss a bracket in the teardrop settings of a pad. KiCad reads them, and now
+  so do the tools.
+- A board saved by a newer KiCad ends the footprint step with a message instead of a Python traceback.
 - Plated slots (oval pad holes, such as a USB-C connector's shell pads) were dropped from `NAME_PTH.drl` when the
   filled vias were split out. They are now written, and a check compares them with KiCad's own file.
 
 ### Changed
 
+- `KICAD10_PYTHON` and `KICAD10_3DMODEL_DIR` count only when `kicad-cli` is KiCad 10 (or of unknown version).
+- A `kicad-cli` older than KiCad 9 gets the warning that one older than KiCad 10 got.
+- `kproject.run_drc()` refuses `refill` with KiCad 9, whose `kicad-cli` cannot refill zones.
 - Slots in the drill files fail the run only when `macrofab` is among the fabs. For PCBWay, Fumax and JLCPCB the check
   is that every oval pad hole is a slot in the files, and the spec sheet gives their number.
 
@@ -123,7 +162,8 @@ Initial public release.
 - Unit tests that need no KiCad, an integration test that runs the whole flow when KiCad 10 is installed, and a
   GitHub Actions workflow (Ubuntu and Windows, Python 3.9 and 3.12).
 
-[Unreleased]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aqsnyder/kicad-fab-package/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aqsnyder/kicad-fab-package/releases/tag/v0.1.0

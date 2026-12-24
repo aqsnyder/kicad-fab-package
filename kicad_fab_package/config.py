@@ -21,8 +21,8 @@ Keys (see docs/configuration.md):
   generator_prefix     str   prefix of the tool name written into the outputs (default '')
   require_dru          bool  require <project>.kicad_dru in the project copy (default false)
   kicad_cli            path  kicad-cli executable                                  env KICAD_CLI
-  kicad_python         path  KiCad's bundled python (imports pcbnew)               env KICAD_PYTHON, KICAD10_PYTHON
-  kicad_3dmodel_dir    path  KiCad's 3-D model library                              env KICAD10_3DMODEL_DIR
+  kicad_python         path  KiCad's bundled python (imports pcbnew; KiCad 9, 10)  env KICAD_PYTHON, KICAD<N>_PYTHON
+  kicad_3dmodel_dir    path  KiCad's 3-D model library                              env KICAD<N>_3DMODEL_DIR
   ibom_pkg             path  unpacked InteractiveHtmlBom package folder (default: none, the iBOM is skipped)
   bom_csv              str   committed grouped BOM csv, repo-relative (bom_check; default: none)
   baseline_paths       list  baseline BOM xlsx files to diff against, project-relative, first found at REV wins
@@ -36,6 +36,7 @@ Keys (see docs/configuration.md):
   require_filled_vias  bool  a board without filled-and-capped vias fails the filled-via checks (default false)
   pos_note_keeps       str   what the manifest note says the --exclude-dnp position file still keeps
 
+<N> is the major version of the kicad-cli in use: KICAD9_3DMODEL_DIR with KiCad 9, KICAD11_3DMODEL_DIR with KiCad 11.
 Relative paths of the four path keys are resolved against the config file's folder. A bool key's flag --x sets it,
 --no-x clears it.
 """
@@ -82,10 +83,10 @@ KEYS = collections.OrderedDict([
     ('fab_rules', (None, 'str')),                     # None: fab-rules.toml / .json in the project folder, if any
 ])
 TEMPLATE_KEYS = ('name_template', 'revision_label')
-ENV_VARS = {
+ENV_VARS = {            # %d = the major version of the kicad-cli in use
     'kicad_cli': ('KICAD_CLI',),
-    'kicad_python': ('KICAD_PYTHON', 'KICAD10_PYTHON'),
-    'kicad_3dmodel_dir': ('KICAD10_3DMODEL_DIR',),
+    'kicad_python': ('KICAD_PYTHON', 'KICAD%d_PYTHON'),
+    'kicad_3dmodel_dir': ('KICAD%d_3DMODEL_DIR',),
 }
 
 
@@ -245,16 +246,20 @@ FLAGS = collections.OrderedDict([
                                                                             "the outputs (default '')"))),
     ('require_dru', ('--require-dru', dict(help='require <project>.kicad_dru in the project copy'))),
     ('kicad_cli', ('--kicad-cli', dict(metavar='PATH', help='kicad-cli (env KICAD_CLI; default: the newest standard '
-                                                            'install, then PATH; a kicad-cli older than KiCad 10 '
+                                                            'install, then PATH; a kicad-cli older than KiCad 9 '
                                                             'gets a warning)'))),
     ('kicad_python', ('--kicad-python', dict(metavar='PATH', help="KiCad's python with pcbnew (env KICAD_PYTHON or "
-                                                                  'KICAD10_PYTHON; default: next to kicad-cli, then '
-                                                                  'the standard install folders)'))),
+                                                                  'KICAD<N>_PYTHON, <N> = the major version of '
+                                                                  'kicad-cli; default: next to kicad-cli, then the '
+                                                                  'standard install folders; not used with KiCad 11, '
+                                                                  'which has no pcbnew)'))),
     ('kicad_3dmodel_dir', ('--kicad-3dmodel-dir', dict(metavar='DIR', help="KiCad's 3-D model library (env "
-                                                                           'KICAD10_3DMODEL_DIR; default: '
+                                                                           'KICAD<N>_3DMODEL_DIR, <N> = the major '
+                                                                           'version of kicad-cli; default: '
                                                                            'auto-detected next to kicad-cli)'))),
     ('ibom_pkg', ('--ibom-pkg', dict(metavar='DIR', help='unpacked InteractiveHtmlBom package folder (run with '
-                                                         "KiCad's python); without it the iBOM is skipped"))),
+                                                         "KiCad's python, so with KiCad 9 or 10 only); without it "
+                                                         'the iBOM is skipped'))),
     ('baseline_label', ('--baseline-label', dict(metavar='LABEL', help='label of the baseline BOM in the report '
                                                                        "text and the diff file name (default "
                                                                        "'baseline')"))),
@@ -321,10 +326,7 @@ def resolve(args=None, repo='.', config_path=None, **overrides):
         if v is None and args is not None:
             v = getattr(args, key, None)
         if v is None:
-            for env in ENV_VARS.get(key, ()):
-                if os.environ.get(env):
-                    v = os.environ[env]
-                    break
+            v = env_value(key, lambda: find_kicad_cli(out['kicad_cli']))
         if v is None:
             v = cfg.get(key)
         if v is None:
@@ -343,6 +345,23 @@ def resolve(args=None, repo='.', config_path=None, **overrides):
             check_regex(out[key], key)
     out.config_path = path
     return out
+
+
+def env_value(key, find_cli):
+    """The value of a setting's environment variable, or None. A name with KiCad's major version in it counts for that
+    KiCad only: find_cli() names the kicad-cli in use, and is only asked when such a variable is set. With a kicad-cli
+    of unknown version, the newest name that is set counts."""
+    for name in ENV_VARS.get(key, ()):
+        names = [name]
+        if '%d' in name:
+            names = [name % n for n in reversed(KICAD_MAJORS)]
+            major = kicad_cli_version(find_cli())[1] if any(os.environ.get(n) for n in names) else None
+            if major:
+                names = [name % major]
+        for n in names:
+            if os.environ.get(n):
+                return os.environ[n]
+    return None
 
 
 def format_name(template, project, revision):
@@ -400,8 +419,8 @@ def kicad_cli_candidates():
 def find_kicad_cli(explicit=None):
     """explicit, else KICAD_CLI, else the newest standard install, else kicad-cli on PATH; None if none exists.
 
-    The standard installs come first because PATH often still holds an older KiCad (for example a 9.0 install whose
-    bin folder was added by hand); kproject.kicad_cli() warns when the kicad-cli it gets is older than KiCad 10."""
+    The standard installs come first because PATH often still holds an older KiCad (for example an 8.0 install whose
+    bin folder was added by hand); kproject.kicad_cli() warns when the kicad-cli it gets is older than KiCad 9."""
     if explicit:
         return explicit
     if os.environ.get('KICAD_CLI'):
@@ -410,7 +429,10 @@ def find_kicad_cli(explicit=None):
     return found or shutil.which('kicad-cli')
 
 
-MIN_KICAD_MAJOR = 10
+KICAD_MAJORS = (9, 10, 11)       # the supported major versions
+PCBNEW_MAJORS = (9, 10)          # ... and those whose Python has the pcbnew module
+# the names of KiCad's model library in board files; KiCad reads those of other versions as its own
+MODEL_DIR_NAMES = ('KISYS3DMOD',) + tuple('KICAD%d_3DMODEL_DIR' % n for n in range(6, KICAD_MAJORS[-1] + 1))
 _version_cache = {}
 _warned = set()
 
@@ -418,6 +440,8 @@ _warned = set()
 def kicad_cli_version(cli):
     """The version text `cli version` prints (e.g. '10.0.7') and its major number, as (text, major); (None, None)
     when it cannot be run or does not print a version."""
+    if not cli:
+        return None, None
     if cli not in _version_cache:
         text = None
         try:
@@ -432,15 +456,22 @@ def kicad_cli_version(cli):
 
 
 def warn_if_old_kicad(cli, stream=None):
-    """Print one warning to stderr (once per kicad-cli path) when cli is older than KiCad 10. Returns the major
+    """Print one warning to stderr (once per kicad-cli path) when cli is older than KiCad 9. Returns the major
     version (None when unknown: no warning)."""
     text, major = kicad_cli_version(cli)
-    if major is not None and major < MIN_KICAD_MAJOR and cli not in _warned:
+    if major is not None and major < KICAD_MAJORS[0] and cli not in _warned:
         _warned.add(cli)
-        print('WARNING: %s is KiCad %s; these tools are written for KiCad %d (board format, kicad-cli options). Point '
-              '--kicad-cli or KICAD_CLI at a KiCad %d kicad-cli.' % (cli, text, MIN_KICAD_MAJOR, MIN_KICAD_MAJOR),
+        print('WARNING: %s is KiCad %s; these tools are written for KiCad %d, %d and %d (board format, kicad-cli '
+              'options). Point --kicad-cli or KICAD_CLI at the kicad-cli of one of them.'
+              % ((cli, text) + KICAD_MAJORS),
               file=stream or sys.stderr)
     return major
+
+
+def _bins_for(cli):
+    """windows_kicad_bins(), the installs of cli's major version first."""
+    major = kicad_cli_version(cli)[1]
+    return sorted(windows_kicad_bins(), key=lambda b: _version_key(b.split('/')[-2])[:1] != (major,))
 
 
 def kicad_python_candidates(cli=None):
@@ -455,7 +486,7 @@ def kicad_python_candidates(cli=None):
         else:
             out.append(os.path.join(d, 'python3'))
     if os.name == 'nt':
-        out += [b + '/python.exe' for b in windows_kicad_bins()]
+        out += [b + '/python.exe' for b in _bins_for(cli)]
     elif sys.platform == 'darwin':
         out.append(MAC_APP + '/Contents/Frameworks/Python.framework/Versions/Current/bin/python3')
     else:
@@ -464,13 +495,11 @@ def kicad_python_candidates(cli=None):
 
 
 def find_kicad_python(explicit=None, cli=None):
-    """explicit, else KICAD_PYTHON / KICAD10_PYTHON, else the python next to kicad-cli or in a standard install;
-    None if none exists."""
+    """explicit, else KICAD_PYTHON / KICAD<N>_PYTHON (N: kicad-cli's major version), else the python next to kicad-cli
+    or in a standard install; None if none exists."""
+    explicit = explicit or env_value('kicad_python', lambda: cli)
     if explicit:
         return explicit
-    for env in ENV_VARS['kicad_python']:
-        if os.environ.get(env):
-            return os.environ[env]
     return next((c for c in kicad_python_candidates(cli) if os.path.isfile(c)), None)
 
 
@@ -483,7 +512,7 @@ def kicad_3dmodel_candidates(cli=None):
         else:
             out.append(_fwd(os.path.normpath(os.path.join(d, '..', 'share', 'kicad', '3dmodels'))))
     if os.name == 'nt':
-        out += [b[:-len('/bin')] + '/share/kicad/3dmodels' for b in windows_kicad_bins()]
+        out += [b[:-len('/bin')] + '/share/kicad/3dmodels' for b in _bins_for(cli)]
     elif sys.platform == 'darwin':
         out.append(MAC_APP + '/Contents/SharedSupport/3dmodels')
     else:
@@ -492,10 +521,9 @@ def kicad_3dmodel_candidates(cli=None):
 
 
 def find_kicad_3dmodel_dir(explicit=None, cli=None):
-    """explicit, else KICAD10_3DMODEL_DIR, else KiCad's model library next to kicad-cli or in a standard install;
-    None if none exists (KiCad's own default then applies)."""
+    """explicit, else KICAD<N>_3DMODEL_DIR (N: kicad-cli's major version), else KiCad's model library next to kicad-cli
+    or in a standard install; None if none exists (KiCad's own default then applies)."""
+    explicit = explicit or env_value('kicad_3dmodel_dir', lambda: cli)
     if explicit:
         return explicit
-    if os.environ.get('KICAD10_3DMODEL_DIR'):
-        return os.environ['KICAD10_3DMODEL_DIR']
     return next((c for c in kicad_3dmodel_candidates(cli) if os.path.isdir(c)), None)

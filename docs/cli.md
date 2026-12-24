@@ -11,7 +11,7 @@ kicad_fab_package.<module>`, and `python -m kicad_fab_package COMMAND ARGS...` r
 | `kicad-bomdiff` | `bomdiff` | [bom.md](bom.md#kicad-bomdiff) |
 | `kicad-project-copy` | `kproject` | [getting-started.md](getting-started.md#inspecting-a-copy-of-the-project) |
 
-The tables below are generated from the commands' argparse parsers (version 0.2.0); `--help` prints the same flags
+The tables below are generated from the commands' argparse parsers (version 0.3.0); `--help` prints the same flags
 with a longer description. In the tables, *Environment* is the variable that sets the value when the flag is not
 given, and *Config key* the [config file](configuration.md) key; precedence is **flag > environment > config file >
 default**. A boolean key has a `--x` flag that sets it and a `--no-x` flag that clears it, whatever the config file
@@ -39,10 +39,13 @@ ERROR: ../fab/v1.1/bom/pic_programmer_v1.1_bom.csv: a grouped BOM (Reference 'C6
 | Variable | Used by | Meaning |
 |---|---|---|
 | `KICAD_CLI` | export, BOM, bom-check | the `kicad-cli` executable; when set, nothing is auto-detected |
-| `KICAD_PYTHON`, `KICAD10_PYTHON` | export | KiCad's Python (the one that can `import pcbnew`), first one set wins |
-| `KICAD10_3DMODEL_DIR` | export | KiCad's 3-D model library, passed to kicad-cli as `KICAD9_3DMODEL_DIR` and `KICAD10_3DMODEL_DIR` |
+| `KICAD_PYTHON`, `KICAD<N>_PYTHON` | export | KiCad's Python (the one that can `import pcbnew`), first one set wins. Used with KiCad 9 and 10 only: KiCad 11 has no `pcbnew` module |
+| `KICAD<N>_3DMODEL_DIR` | export | KiCad's 3-D model library, passed to kicad-cli under every name a board may use (`KISYS3DMOD`, `KICAD6_3DMODEL_DIR` to `KICAD11_3DMODEL_DIR`) that is not set already |
 | `KICAD_FAB_CONFIG` | all but `kicad-bomdiff` | the config file, when `--config` is not given |
 | `OPENPYXL_LXML` | BOM | openpyxl's own switch. `kicad-macrofab-bom` sets it to `False` when it is not set, so the xlsx has the same bytes with or without lxml installed; `True` lets openpyxl write through lxml (same cells, different bytes). See [the xlsx](bom.md#the-xlsx) |
+
+`<N>` is the major version of the `kicad-cli` in use: with KiCad 9 the tools read `KICAD9_3DMODEL_DIR`, with KiCad 11
+`KICAD11_3DMODEL_DIR`. A variable of another version is not used.
 
 Auto-detection, when neither the flag nor the variable is set:
 
@@ -50,17 +53,17 @@ Auto-detection, when neither the flag nor the variable is set:
   version first, including the per-user `%LOCALAPPDATA%/Programs/KiCad` on Windows;
   `/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli` on macOS; `/usr/bin/kicad-cli`, `/usr/local/bin/kicad-cli`
   on Linux), then `kicad-cli` on `PATH`. The standard install comes first because `PATH` often still points at an
-  older KiCad. Whatever is found, a `kicad-cli` older than KiCad 10 gets a warning on stderr:
+  older KiCad. Whatever is found, a `kicad-cli` older than KiCad 9 gets a warning of this form on stderr:
 
   ```text
-  WARNING: <KiCad 9.0>/bin/kicad-cli.exe is KiCad 9.0.8; these tools are written for KiCad 10 (board format, kicad-cli options). Point --kicad-cli or KICAD_CLI at a KiCad 10 kicad-cli.
+  WARNING: <KiCad 8.0>/bin/kicad-cli.exe is KiCad 8.0.9; these tools are written for KiCad 9, 10 and 11 (board format, kicad-cli options). Point --kicad-cli or KICAD_CLI at the kicad-cli of one of them.
   ```
 
 - **KiCad's Python**: next to `kicad-cli` (`python.exe` in the same `bin` folder on Windows, the app bundle's
-  `Python.framework` on macOS, `python3` beside it on Linux), then the standard install folders, then
-  `/usr/bin/python3` on Linux.
+  `Python.framework` on macOS, `python3` beside it on Linux), then the standard install folders (on Windows those of
+  the same KiCad version as `kicad-cli` first), then `/usr/bin/python3` on Linux.
 - **3-D models**: `share/kicad/3dmodels` next to `kicad-cli` (`SharedSupport/3dmodels` on macOS), then the standard
-  install folders. When none is found, KiCad's own default applies.
+  install folders in the same order. When none is found, KiCad's own default applies.
 
 ## `kicad-fab-export`
 
@@ -105,10 +108,10 @@ usage: kicad-fab-export [-h] --out DIR [--repo DIR] [--no-zip] [--zip-only]
 | `--library-model-paths P1,P2` | `[]` |  | `library_model_paths` | folders of the library holding 3-D models (default: the whole library) |
 | `--generator-prefix PREFIX` | `""` |  | `generator_prefix` | prefix of the tool name written into the outputs (default '') |
 | `--require-dru`, `--no-require-dru` | `false` |  | `require_dru` | require &lt;project&gt;.kicad_dru in the project copy; `--no-require-dru`: do not require &lt;project&gt;.kicad_dru, whatever the config file says |
-| `--kicad-cli PATH` | auto-detected | `KICAD_CLI` | `kicad_cli` | kicad-cli (env KICAD_CLI; default: the newest standard install, then PATH; a kicad-cli older than KiCad 10 gets a warning) |
-| `--kicad-python PATH` | auto-detected | `KICAD_PYTHON`, `KICAD10_PYTHON` | `kicad_python` | KiCad's python with pcbnew (env KICAD_PYTHON or KICAD10_PYTHON; default: next to kicad-cli, then the standard install folders) |
-| `--kicad-3dmodel-dir DIR` | auto-detected | `KICAD10_3DMODEL_DIR` | `kicad_3dmodel_dir` | KiCad's 3-D model library (env KICAD10_3DMODEL_DIR; default: auto-detected next to kicad-cli) |
-| `--ibom-pkg DIR` | none (no iBOM) |  | `ibom_pkg` | unpacked InteractiveHtmlBom package folder (run with KiCad's python); without it the iBOM is skipped |
+| `--kicad-cli PATH` | auto-detected | `KICAD_CLI` | `kicad_cli` | kicad-cli (env KICAD_CLI; default: the newest standard install, then PATH; a kicad-cli older than KiCad 9 gets a warning) |
+| `--kicad-python PATH` | auto-detected | `KICAD_PYTHON`, `KICAD<N>_PYTHON` | `kicad_python` | KiCad's python with pcbnew (env KICAD_PYTHON or KICAD&lt;N&gt;_PYTHON, &lt;N&gt; = the major version of kicad-cli; default: next to kicad-cli, then the standard install folders; not used with KiCad 11, which has no pcbnew) |
+| `--kicad-3dmodel-dir DIR` | auto-detected | `KICAD<N>_3DMODEL_DIR` | `kicad_3dmodel_dir` | KiCad's 3-D model library (env KICAD&lt;N&gt;_3DMODEL_DIR, &lt;N&gt; = the major version of kicad-cli; default: auto-detected next to kicad-cli) |
+| `--ibom-pkg DIR` | none (no iBOM) |  | `ibom_pkg` | unpacked InteractiveHtmlBom package folder (run with KiCad's python, so with KiCad 9 or 10 only); without it the iBOM is skipped |
 | `--non-part-refs REGEX` | `^(FID\|H)\d+$` |  | `non_part_refs` | designators of fiducials and mounting holes, matched from the start (default ^(FID\|H)\d+$; "" = none) |
 | `--non-part-libs L1,L2` | `["Fiducial", "MountingHole"]` |  | `non_part_libs` | footprint libraries of fiducials and mounting holes (default Fiducial,MountingHole; "" = none) |
 | `--xyrs-non-part-refs REGEX` | same as `non_part_refs` |  | `xyrs_non_part_refs` | --non-part-refs for the XYRS only (default: --non-part-refs) |
@@ -154,7 +157,7 @@ usage: kicad-macrofab-bom [-h] --out DIR [--repo DIR] [--name NAME]
 | `--non-part-libs L1,L2` | `["Fiducial", "MountingHole"]` |  | `non_part_libs` | footprint libraries of fiducials and mounting holes (default Fiducial,MountingHole; "" = none) |
 | `--generator-prefix PREFIX` | `""` |  | `generator_prefix` | prefix of the tool name written into the outputs (default '') |
 | `--require-dru`, `--no-require-dru` | `false` |  | `require_dru` | require &lt;project&gt;.kicad_dru in the project copy; `--no-require-dru`: do not require &lt;project&gt;.kicad_dru, whatever the config file says |
-| `--kicad-cli PATH` | auto-detected | `KICAD_CLI` | `kicad_cli` | kicad-cli (env KICAD_CLI; default: the newest standard install, then PATH; a kicad-cli older than KiCad 10 gets a warning) |
+| `--kicad-cli PATH` | auto-detected | `KICAD_CLI` | `kicad_cli` | kicad-cli (env KICAD_CLI; default: the newest standard install, then PATH; a kicad-cli older than KiCad 9 gets a warning) |
 
 ## `kicad-bom-check`
 
@@ -177,7 +180,7 @@ usage: kicad-bom-check [-h] [--repo DIR] [--csv PATH | --against FILE]
 | `--config FILE` | see [Configuration](configuration.md#the-config-file) | `KICAD_FAB_CONFIG` |  | config file (default: $KICAD_FAB_CONFIG, else kicad-fab.toml or kicad-fab.json at the repo top level) |
 | `--project-dir DIR` | auto-detected |  | `project_dir` | project folder inside the repo, "." for the top level (default: auto-detected, the folder of the only .kicad_pro with a .kicad_pcb of the same name) |
 | `--require-dru`, `--no-require-dru` | `false` |  | `require_dru` | require &lt;project&gt;.kicad_dru in the project copy; `--no-require-dru`: do not require &lt;project&gt;.kicad_dru, whatever the config file says |
-| `--kicad-cli PATH` | auto-detected | `KICAD_CLI` | `kicad_cli` | kicad-cli (env KICAD_CLI; default: the newest standard install, then PATH; a kicad-cli older than KiCad 10 gets a warning) |
+| `--kicad-cli PATH` | auto-detected | `KICAD_CLI` | `kicad_cli` | kicad-cli (env KICAD_CLI; default: the newest standard install, then PATH; a kicad-cli older than KiCad 9 gets a warning) |
 
 ## `kicad-bomdiff`
 
@@ -219,7 +222,7 @@ usage: kicad-project-copy [-h] (--rev REV | --worktree) [--repo DIR]
 
 ```text
 $ python -m kicad_fab_package
-kicad-fab-package 0.2.0
+kicad-fab-package 0.3.0
 
 usage: python -m kicad_fab_package COMMAND [ARGS...]
 

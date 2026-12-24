@@ -18,18 +18,49 @@ jobs:
         # ubuntu-24.04, not ubuntu-latest: setup-python has no Python 3.9 build for the newer Ubuntu image that
         # ubuntu-latest now points to.
         os: [ubuntu-24.04, windows-latest]
-        python: ["3.9", "3.12"]
+        python: ["3.9", "3.12", "3.14"]
     env:
       PYTHONDONTWRITEBYTECODE: "1"
-      # The runners have no KiCad: tests/test_integration_kicad.py skips itself. Pointing KICAD_CLI at a path that
-      # does not exist also keeps auto-detection from ever looking for one.
+      # The runners have no KiCad: the KiCad tests skip themselves here. Pointing KICAD_CLI at a path that does not
+      # exist also keeps auto-detection from ever looking for one.
       KICAD_CLI: ${{ github.workspace }}/no-kicad/kicad-cli
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Install
         run: python -m pip install ".[test]"
       - name: Unit tests
         run: python -m pytest -p no:cacheprovider -rs
+
+  kicad:
+    name: KiCad ${{ matrix.kicad }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Move the last tag to "11.0" when KiCad 11 is released.
+        kicad: ["9.0", "10.0", "11.0.0-rc1"]
+    container:
+      image: kicad/kicad:${{ matrix.kicad }}
+      options: --user root
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      KFP_REQUIRE_KICAD: "1"      # a KiCad test that would skip itself fails instead
+    steps:
+      - name: Tools the KiCad image lacks
+        run: apt-get update && apt-get install --yes --no-install-recommends git python3-venv python3-pip ca-certificates
+      - uses: actions/checkout@v7
+      - name: Install
+        run: |
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install ".[test,pdf]"
+      - name: Unit and KiCad tests
+        run: |
+          kicad-cli version
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -p no:cacheprovider -rs

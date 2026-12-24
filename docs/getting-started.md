@@ -1,7 +1,7 @@
 # Getting started
 
-This page takes a KiCad 10 project that is committed in git to a checked MacroFab package. The outputs shown are
-real (see [the examples](index.md#the-examples-in-these-pages)).
+This page takes a KiCad 9, 10 or 11 project that is committed in git to a checked MacroFab package. The outputs shown
+are real (see [the examples](index.md#the-examples-in-these-pages)).
 
 ## 1. Install
 
@@ -28,7 +28,7 @@ Check the install:
 
 ```text
 $ python -m kicad_fab_package
-kicad-fab-package 0.2.0
+kicad-fab-package 0.3.0
 
 usage: python -m kicad_fab_package COMMAND [ARGS...]
 
@@ -42,8 +42,9 @@ commands:
 
 KiCad itself is found automatically: `kicad-cli` in the newest standard install (`Program Files/KiCad/<version>/bin`
 on Windows, `/Applications/KiCad/KiCad.app` on macOS, `/usr/bin` or `/usr/local/bin` on Linux), else on `PATH`; and
-KiCad's Python next to it. Point `--kicad-cli` / `KICAD_CLI` and `--kicad-python` / `KICAD_PYTHON` elsewhere when you
-need to. A `kicad-cli` older than KiCad 10 is used but gets a warning on stderr.
+KiCad's Python next to it (KiCad 9 and 10; KiCad 11 needs none). Point `--kicad-cli` / `KICAD_CLI` and
+`--kicad-python` / `KICAD_PYTHON` elsewhere when you need to. A `kicad-cli` older than KiCad 9 is used but gets a
+warning on stderr.
 
 ## 2. Get the project ready
 
@@ -227,3 +228,8 @@ git archive b483688d28daebc07c24cb37568099d18ee140c1: 6 files, 2 .kicad_sch (2 i
 library: none configured
 board: ../copy/hw/pic_programmer.kicad_pcb
 ```
+
+The copy holds what KiCad reads: the project file, the board, the design rules, the library tables and `Templates/` of
+the project folder, and the schematic and drawing sheets of the folder and its subfolders. A drawing sheet that the
+project names elsewhere in the repository (`../shared/a4.kicad_wks`) is copied too; one that cannot be copied is a
+warning. `--full` copies every tracked file of the project folder.

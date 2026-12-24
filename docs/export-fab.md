@@ -16,9 +16,10 @@ package: see [Fab profiles](fabs.md). Every flag is in the [CLI reference](cli.m
    working tree (only the optional [config file](configuration.md#the-config-file) is), and nothing in the repository
    is written. `REV` can be any commit, including one on no branch (that is a warning, see
    [checks](#checks)).
-2. **Facts.** The board text (plot settings, layers, vias, the `REVISION` property), a `pcbnew` dump run with
-   KiCad's Python (outline, footprints, pads, paste, courtyards, vias), and the schematic netlist and BOM from
-   `kicad-cli`.
+2. **Facts.** The board text (plot settings, layers, vias, the `REVISION` property), the footprint facts (outline,
+   footprints, pads, paste, courtyards, vias), and the schematic netlist and BOM from `kicad-cli`. The footprint facts
+   come from a `pcbnew` dump run with KiCad's Python on KiCad 9 and 10. KiCad 11 has no `pcbnew` module; there the tool
+   reads them from the board file itself (see [The board reader](#the-board-reader)).
 3. **Steps.** Gerbers, drill, placement (XYRS and position file), paste, schematic PDF, assembly PDF, STEP, ODB++,
    iBOM. A step whose inputs failed is skipped (`SKIP ... needs gerbers`), the others still run.
 4. **Checks** are collected throughout (see [Checks](#checks)); then the layer map, the upload zip, the folders of
@@ -147,14 +148,33 @@ A board without filled vias passes the filled-via checks and gets an empty `NAME
   the merged file or on the two files alike.
 - **STEP**: `--subst-models --min-distance 0.01mm --user-origin <XYRS corner>`, DNP parts left out. Models resolve as
   in the repository checkout: `${KIPRJMOD}/<library_dir>/...` from the staged library and KiCad's own model library
-  (`KICAD10_3DMODEL_DIR`). A footprint that names a bare file gets a flat copy only when it has no other model, so no
-  part ends up with two coincident bodies. The origin is verified on a second, board-only STEP (its box includes the extremes of circular edges, so a
-  round board measures its full size).
+  (`KICAD<N>_3DMODEL_DIR`, under whichever KiCad version's name the board uses). A footprint that names a bare file
+  gets a flat copy only when it has no other model, so no part ends up with two coincident bodies. The origin is
+  verified on a second, board-only STEP (its box includes the extremes of circular edges, so a round board measures its
+  full size).
 - **ODB++**: zip, mm, reference only.
 - **iBOM**: run with KiCad's Python from the unpacked InteractiveHtmlBom package given by `--ibom-pkg`, with tracks,
-  nets, the `MPN` field and pin 1 highlighted on every part; without `--ibom-pkg` it is skipped with a warning.
+  nets, the `MPN` field and pin 1 highlighted on every part; without `--ibom-pkg` it is skipped with a warning, and on
+  KiCad 11, whose Python has no `pcbnew` module for InteractiveHtmlBom to use, always.
+
+### The board reader
+
+`board_reader.py` gives the same facts as the `pcbnew` dump from the `.kicad_pcb` file alone, for boards saved by
+KiCad 9, 10 or 11. The export uses it with KiCad 11. On every demo board of KiCad 9.0.9 and 10.0.9 it agrees with
+`pcbnew` to 0.00001 mm in positions, pad boxes, courtyards and the outline. Two things differ by design:
+
+- the pad size of a part at an odd angle, and of a custom pad, is exact, while `pcbnew` measures a polygon inside the
+  round corners and gives up to 0.005 mm less on those boards;
+- the box of a text on a paste or courtyard layer is an estimate, because the font's measures are not in the file.
+
+KiCad 11 can scale a footprint; its pads and graphics are read with that scale. KiCad 11.0.0 RC1 applies the scale twice
+to the custom-shape pads of such a part in the Gerber and ODB++ files, so with KiCad 11 a warning names these parts:
+compare the Gerbers with the board there.
 
 ## Checks
+
+Where a check name below says `pcbnew`, KiCad 11 runs print `the board reader` (`pcbnew centre-line box` is `the board
+reader's centre-line box` there), and the `pcbnew facts` step is `footprint facts`.
 
 Each check prints `ok`, `WARN` (printed only) or `FAIL` (exit code 1). A step that raises an error prints `FAIL` in
 the steps list and also makes the exit code 1. The names below are the exact check names (with the counts of your
@@ -164,7 +184,10 @@ board filled in).
 
 | Check | Level | A FAIL / WARN means |
 |---|---|---|
+| `project copy: every drawing sheet the project names is in it` | warn | the detail names a drawing sheet of the `.kicad_pro` that is not in the copy: it is not in the repository at that commit, its path is absolute or has a variable in it, or [`library_paths`](configuration.md#library_paths) leaves it out of a library submodule. The PDFs show KiCad's default sheet where KiCad cannot find the named one |
 | `board: unique references on footprints with pads` | error | two footprints share a reference: annotate the board |
+| `board: format A is newer than the newest the board reader knows (B)` | warn | only with KiCad 11 or newer: the board has a file format this version was not tested with; compare the XYRS with the KiCad position file |
+| `board: N scaled footprints with custom-shape pads: compare the Gerbers with the board` | warn | only with KiCad 11, and only when there are any: the detail names the parts whose custom pads KiCad 11.0.0 RC1 plots at a wrong size ([why](#the-board-reader)) |
 | `board plot params: X2 attributes off (usegerberattributes no)` | warn | X2 is on in the Plot dialog; the files come from the explicit X1 plot instead. Turn it off and save the board |
 | `board plot params: netlist attributes off (usegerberadvancedattributes no)` | warn | the same for netlist attributes |
 | `board plot params: absolute origin (useauxorigin no)` | error | "Use drill/place file origin" is on; the drills, Gerbers and XYRS must share the absolute frame |
@@ -189,7 +212,7 @@ board filled in).
 | `drill: map PTH/NPTH written` | error | KiCad wrote no drill map (only shown when it fails) |
 | `drill: PTH + filled = KiCad PTH (a + b = c)` | error | holes were lost or duplicated in the split |
 | `drill: all N hits inside the outline (...)` | error | a hit outside the board: a wrong drill origin |
-| `drill/Gerber line-up on <layer>: every plated hit sits on a copper flash` | error | a plated hit without a pad or via flash on an outer copper layer at that point: a frame mismatch |
+| `drill/Gerber line-up on <layer>: every plated hit sits on a copper flash` | error | a plated hit without the copper of its pad or via on an outer layer: a frame mismatch. The copper is a flash at the hit, or beside it when the pad has an offset, or a region around it when the board plots without aperture macros. A ring that the pad or via setting removes from the layer is counted in the detail and is no failure |
 
 ### Placement
 
@@ -202,7 +225,7 @@ board filled in).
 | `XYRS: N data rows, 12 tab fields each` | error | a tab or line break inside a field |
 | `pos: rows = footprints not excluded from pos files and not DNP (N)` | error | KiCad's position file has other rows than expected |
 | `pos: absolute frame = Gerber frame (...)` | error | KiCad's position file is not in the absolute frame |
-| `XYRS vs KiCad pos: same frame on the N parts whose origin is the pad centre (...)` | error | the XYRS transform disagrees with KiCad's own file (or no part has its origin at its pad centre to compare) |
+| `XYRS vs KiCad pos: same frame on the N parts whose origin is the pad centre (...)` | error | the XYRS transform disagrees with KiCad's own file. A board with no such part passes, with `no such part: nothing to compare` |
 | `XYRS vs KiCad pos: rotation = pos Rot (top) / pos Rot + 180 (bottom) on all N shared parts` | error | the rotation rule disagrees with KiCad's file |
 
 ### Paste on parts that are not placed
@@ -232,9 +255,10 @@ board filled in).
 | `STEP: N model entries do not resolve (each of these parts has another entry that does)` | warn | extra model entries that do not resolve |
 | `STEP: fitted parts with no 3-D model in their footprint` | warn | the footprint has no model at all |
 | `STEP: origin = XYRS corner (board spans 0..W x 0..H mm)` | error | the STEP origin is not the XYRS corner |
-| `ODB++: components = placed footprints (N)` | warn | kicad-cli's ODB++ lists other components |
+| `ODB++: components = footprints with pads (N)` | warn | kicad-cli's ODB++ lists other components |
 | `ODB++: filling layer carries the filled vias` | warn | the ODB++ filling layer does not match the filled vias |
 | `iBOM: skipped (no --ibom-pkg)` | warn | no iBOM was asked for |
+| `iBOM: skipped, KiCad 11 cannot make it` | warn | InteractiveHtmlBom needs KiCad's `pcbnew` module ([why](troubleshooting.md#ibom-skipped-kicad-11-cannot-make-it)) |
 | `iBOM: BOM parts = XYRS Populate 1 (...)` | error | the iBOM and the XYRS disagree on fitted parts or sides |
 | `iBOM: title block revision = R` | error | the iBOM page shows another revision |
 | `iBOM: pin 1 highlighted on every part (highlight_pin1 = all)` | warn | the InteractiveHtmlBom version ignored the option |
@@ -356,8 +380,8 @@ Some behaviours look like shortcuts but are on purpose:
   per setting and a `NOTE`.
 - **No filled vias is not an error** unless `require_filled_vias` is set; `NAME_PTH_FILLED.drl` is written anyway (with
   no holes), so the upload always has the same three drill files.
-- **A Gerber job file is always produced**, even when the board's settings turn the job file off (KiCad 10.0.7 then
-  writes one in the explicit plot, which is used).
+- **A Gerber job file is always produced**, even when the board's settings turn the job file off (KiCad writes one all
+  the same).
 - **The outline corner is rounded to 0.1 um** before the XYRS frame is set, because pcbnew's bounding boxes can be
   1 nm off the outline, enough to flip the last printed digit of a coordinate.
 - **Rotations are rounded to whole degrees** in the XYRS, with a warning for any part not on a whole degree.

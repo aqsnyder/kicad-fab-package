@@ -366,6 +366,14 @@ class SourcesTest(unittest.TestCase):
                                   'mpn': 'R0603-10K-TEST', 'attrs': {'smd', 'dnp', 'exclude_from_bom'}})
         self.assertEqual(fps[1]['attrs'], {'board_only'})
 
+    def test_board_footprints_of_a_kicad_9_file_with_a_missing_bracket(self):
+        fp = ('(footprint "R:R"\n(layer "F.Cu")\n(property "Reference" "%s")\n(attr smd)\n(pad "1" smd rect (teardrops '
+              '(curved_edges no)filter_ratio 0.9) (enabled yes))))\n')
+        p = os.path.join(self.tmp, 'b.kicad_pcb')
+        with open(p, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('(kicad_pcb\n\t(version 20241229)\n%s%s)\n' % (fp % 'R1', fp % 'R2'))
+        self.assertEqual([f['ref'] for f in mx.board_footprints(p)], ['R1', 'R2'])
+
     def test_netlist_comps(self):
         xml = ('<export version="E"><components>'
                '<comp ref="R1"><value>10k</value><footprint>R:R_0603</footprint>'

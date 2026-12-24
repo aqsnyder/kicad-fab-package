@@ -234,14 +234,20 @@ def _atom(node, key, default=None):
     return _unq(child[1]) if child and len(child) > 1 and isinstance(child[1], str) else default
 
 
+KICAD_10_FORMAT = 20260206
+
+
 def board_stackup(board_text):
     """The (stackup ...) of a .kicad_pcb as a dict: layers [{name, type, thickness_mm, material, epsilon_r, color}],
     copper_finish, impedance_controlled, edge_connector, castellated_pads, edge_plating. None when the board has no
-    stackup."""
-    setup = next((it['node'] for it in sexp.parse_top(board_text) if it['head'] == 'setup'), None)
+    stackup. KiCad 11 no longer keeps castellated_pads there: the pads made as castellated pads tell."""
+    setup = next((sexp.parse_span(board_text, start)[0] for head, start, _ in sexp.top_spans(board_text)
+                  if head == 'setup'), None)
     st = sexp.get(setup, 'stackup') if setup else None
     if not st:
         return None
+    castellated = _atom(st, 'castellated_pads') == 'yes' or (
+        (sexp.board_version(board_text) or 0) > KICAD_10_FORMAT and '(property pad_prop_castellated)' in board_text)
     layers = []
     for lay in sexp.getall(st, 'layer'):
         thick = [float(t[1]) for t in sexp.getall(lay, 'thickness')]
@@ -252,7 +258,7 @@ def board_stackup(board_text):
     return {'layers': layers, 'copper_finish': _atom(st, 'copper_finish'),
             'impedance_controlled': _atom(st, 'dielectric_constraints') == 'yes',
             'edge_connector': _atom(st, 'edge_connector'),
-            'castellated_pads': _atom(st, 'castellated_pads') == 'yes',
+            'castellated_pads': castellated,
             'edge_plating': _atom(st, 'edge_plating') == 'yes'}
 
 
