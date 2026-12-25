@@ -290,6 +290,39 @@ def add_drawing_sheets(repo, project_dir, sha, dest, name):
     return missing_drawing_sheets(proj, name)
 
 
+def board_models(proj, name):
+    """The 3-D model files <name>.kicad_pcb names through ${KIPRJMOD}, as paths from the project folder."""
+    with open(os.path.join(proj, name + '.kicad_pcb'), encoding='utf-8') as f:
+        names = re.findall(r'\(model\s+"((?:[^"\\]|\\.)*)"', f.read())
+    names = {re.sub(r'\\(.)', r'\1', n).replace('\\', '/') for n in names}
+    return sorted(re.sub(r'^\$[{(]KIPRJMOD[)}]/', '', n) for n in names if re.match(r'\$[{(]KIPRJMOD[)}]/', n))
+
+
+def add_board_models(repo, project_dir, sha, dest, name, lib_path=None):
+    """Copy the 3-D models the board names through ${KIPRJMOD} that are files of this repository at commit sha (None:
+    from the working tree), except those of the library folder lib_path, which --library and --library-paths govern;
+    returns how many. A VRML model comes with the STEP file beside it, or not at all: kicad-cli takes that file for the
+    STEP export and ends with an error when there is none."""
+    proj, paths = os.path.join(dest, project_dir), []
+    for p in board_models(proj, name):
+        if os.path.isfile(os.path.join(proj, p)):
+            continue
+        try:
+            path = library_path(project_dir, p)
+        except ProjectError:       # outside the repository
+            continue
+        if lib_path and path.startswith(lib_path + '/'):
+            continue
+        stem, ext = os.path.splitext(path)
+        if ext.lower() in ('.wrl', '.wrz'):
+            step = tracked(repo, sha, [stem + e for e in ('.step', '.stp', '.STEP', '.STP')])
+            if not step:
+                continue
+            paths += step
+        paths.append(path)
+    return copy_tracked(repo, sha, tracked(repo, sha, paths), dest)
+
+
 def sheet_closure(proj_dir, root_sch):
     """Every .kicad_sch reachable from root_sch; returns (found, missing). Like KiCad, a sheet's file name is relative
     to the folder of the sheet that names it."""
@@ -367,6 +400,7 @@ def build(dest, repo='.', rev=None, worktree=False, project_dir=None, library='a
     info['name'] = name
     info['sheets'] = sheets
     info['missing_drawing_sheets'] = add_drawing_sheets(repo, project_dir, sha, dest, name)
+    info['project_models'] = add_board_models(repo, project_dir, sha, dest, name, lib_path)
     info['board'] = os.path.join(dest, project_dir, name + '.kicad_pcb')
     return info
 
