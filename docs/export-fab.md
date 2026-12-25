@@ -147,11 +147,11 @@ A board without filled vias passes the filled-via checks and gets an empty `NAME
   files without it). With PyMuPDF, every XYRS designator must be printed on its side's page; that check runs on
   the merged file or on the two files alike.
 - **STEP**: `--subst-models --min-distance 0.01mm --user-origin <XYRS corner>`, DNP parts left out. Models resolve as
-  in the repository checkout: `${KIPRJMOD}/<library_dir>/...` from the staged library and KiCad's own model library
-  (`KICAD<N>_3DMODEL_DIR`, under whichever KiCad version's name the board uses). A footprint that names a bare file
-  gets a flat copy only when it has no other model, so no part ends up with two coincident bodies. The origin is
-  verified on a second, board-only STEP (its box includes the extremes of circular edges, so a round board measures its
-  full size).
+  in the repository checkout: `${KIPRJMOD}/<library_dir>/...` from the staged library, other `${KIPRJMOD}/...` files of
+  the repository, and KiCad's own model library (`KICAD<N>_3DMODEL_DIR`, under whichever KiCad version's name the board
+  uses). A footprint that names a bare file gets a flat copy only when it has no other model, so no part ends up with
+  two coincident bodies. The origin is verified on a second, board-only STEP (its box includes the extremes of circular
+  edges, so a round board measures its full size).
 - **ODB++**: zip, mm, reference only.
 - **iBOM**: run with KiCad's Python from the unpacked InteractiveHtmlBom package given by `--ibom-pkg`, with tracks,
   nets, the `MPN` field and pin 1 highlighted on every part; without `--ibom-pkg` it is skipped with a warning, and on
