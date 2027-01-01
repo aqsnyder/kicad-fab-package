@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The STEP file holds the 3-D models that the project keeps outside its library folder. The project copy now takes every
+  model file the board names through `${KIPRJMOD}`, when it is a file of the repository. A VRML model is taken together
+  with the STEP file beside it, and left out when there is none, because `kicad-cli` cannot export it.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

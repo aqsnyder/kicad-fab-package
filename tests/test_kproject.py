@@ -168,6 +168,25 @@ class ProjectCopyTest(unittest.TestCase):
         self.assertIn('WARNING: the drawing sheet /abs/a.kicad_wks, which the project names, is not in the copy',
                       out.getvalue())
 
+    def test_the_models_the_board_names_in_the_repository(self):
+        names = ('${KIPRJMOD}/lib/a (1).step', '${KIPRJMOD}\\\\lib\\\\b+c.stp', '$(KIPRJMOD)/../shared/d.step',
+                 '${KIPRJMOD}/lib/gone.step', '${KIPRJMOD}/../../e.step', '${KICAD10_3DMODEL_DIR}/f.step', 'g.step',
+                 '${KIPRJMOD}/parts/h.step', '${KIPRJMOD}/lib/v.wrl', '${KIPRJMOD}/lib/only_vrml.wrl')
+        board = '(kicad_pcb\n%s)\n' % ''.join('\t(footprint "x"\n\t\t(model "%s"\n\t\t)\n\t)\n' % n for n in names)
+        self.commit({'hw/myboard.kicad_pcb': board, 'hw/lib/a (1).step': 'a', 'hw/lib/b+c.stp': 'b', 'shared/d.step': 'd',
+                     'hw/lib/unused.step': 'u', 'hw/parts/h.step': 'h', 'hw/parts/footprints/x.kicad_mod': 'x',
+                     'hw/lib/v.wrl': 'v', 'hw/lib/v.step': 'v', 'hw/lib/only_vrml.wrl': 'o'})
+        for mode in ({'rev': 'HEAD'}, {'worktree': True}):
+            for i, (lib, n, h) in enumerate((({}, 6, True),
+                                             ({'library_dir': 'parts', 'library_paths': ['footprints']}, 5, False))):
+                dest = self.dest('m%d%s' % (i, ''.join(mode)))
+                info = kproject.build(dest, self.repo, **mode, **lib)
+                self.assertEqual(info['project_models'], n)
+                self.assertEqual(sorted(os.listdir(os.path.join(dest, 'hw', 'lib'))),
+                                 ['a (1).step', 'b+c.stp', 'v.step', 'v.wrl'])
+                self.assertTrue(os.path.isfile(os.path.join(dest, 'shared', 'd.step')))
+                self.assertEqual(os.path.isfile(os.path.join(dest, 'hw', 'parts', 'h.step')), h)
+
     def test_detect_project_dir(self):
         self.assertEqual(kproject.detect_project_dir(self.repo, 'HEAD'), 'hw')
         self.assertEqual(kproject.detect_project_dir(self.repo), 'hw')            # the index
